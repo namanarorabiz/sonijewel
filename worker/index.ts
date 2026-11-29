@@ -177,27 +177,34 @@ export default {
         request.method === 'GET'
       ) {
         return json({
-          required: await setupRequired(env),
+          required:
+            env.DEMO === 'true' &&
+            (await setupRequired(env)),
         })
       }
 
-      // Create owner account directly from ERP
+      // Create first owner account without setup key
 
       if (
         path === '/api/setup' &&
         request.method === 'POST'
       ) {
+        if (env.DEMO !== 'true') {
+          return json(
+            { error: 'Open account setup is disabled in production.' },
+            403,
+          )
+        }
+
         const {
           username,
           password,
           confirmPassword,
-          setupKey,
         } = z
           .object({
             username: z.string().trim().min(3).max(32),
             password: z.string().min(8).max(128),
             confirmPassword: z.string().min(8).max(128),
-            setupKey: z.string().min(1).max(256),
           })
           .parse(await readBody(request))
 
@@ -210,7 +217,6 @@ export default {
           env,
           username,
           password,
-          setupKey,
         )
 
         return json(
