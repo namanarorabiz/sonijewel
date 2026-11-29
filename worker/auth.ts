@@ -5,8 +5,6 @@ export interface Env {
   DEMO: string
   OWNER_USER?: string
   OWNER_PASSWORD?: string
-  OWNER_SETUP_KEY?: string
-  LOCAL_DEO?: string
   LOCAL_DEMO?: string
 }
 
@@ -165,7 +163,7 @@ async function createSession(
   return cookie(request, env, token, 28800)
 }
 
-// Check whether the initial owner account exists.
+// Check whether an owner account already exists.
 
 export async function setupRequired(env: Env) {
   const owner = await env.DB.prepare(
@@ -175,41 +173,28 @@ export async function setupRequired(env: Env) {
   return !owner
 }
 
-// Create the owner account directly from the ERP.
+// Create the first owner account without a setup key.
+// Registration is permitted only in the demo environment.
 
 export async function setupOwner(
   request: Request,
   env: Env,
   username: string,
   password: string,
-  setupKey: string,
+  _setupKey?: string,
 ) {
+  if (env.DEMO !== 'true') {
+    throw new Error(
+      'Open account setup is disabled in production.',
+    )
+  }
+
   const { ip, now } = await checkRateLimit(request, env)
 
   if (!(await setupRequired(env))) {
     throw new Error(
       'Owner account already exists. Please sign in.',
     )
-  }
-
-  if (
-    !env.OWNER_SETUP_KEY ||
-    env.OWNER_SETUP_KEY.length < 24
-  ) {
-    throw new Error(
-      'Account setup has not been configured.',
-    )
-  }
-
-  if (
-    typeof setupKey !== 'string' ||
-    setupKey.length > 256 ||
-    !safeEqual(
-      await sha(setupKey),
-      await sha(env.OWNER_SETUP_KEY),
-    )
-  ) {
-    throw new Error('Invalid setup key.')
   }
 
   if (typeof username !== 'string') {
@@ -254,7 +239,7 @@ export async function setupOwner(
   return createSession(request, env, ip, now)
 }
 
-// Existing account login.
+// Login to an existing owner account.
 
 export async function login(
   request: Request,
@@ -280,7 +265,7 @@ export async function login(
     password_hash: string
   }>()
 
-  // Preserve compatibility with existing secret-based setup.
+  // Preserve compatibility with existing local setup.
 
   if (
     !owner &&
