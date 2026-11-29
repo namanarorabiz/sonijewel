@@ -1,0 +1,32 @@
+name = "soni-jewels-erp-demo"
+main = "worker/index.ts"
+compatibility_date = "2025-11-28"
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+[triggers]
+crons = ["30 * * * *"]
+[vars]
+DEMO = "true"
+[[d1_databases]]
+binding = "DB"
+database_name = "soni-jewels-demo"
+database_id = "00000000-0000-4000-8000-000000000001"
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "soni-jewels-demo-files"
+[env.production]
+name = "soni-jewels-erp"
+[env.production.triggers]
+crons = ["30 * * * *"]
+[env.production.vars]
+DEMO = "false"
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "soni-jewels-production"
+database_id = "00000000-0000-4000-8000-000000000002"
+[[env.production.r2_buckets]]
+binding = "FILES"
+bucket_name = "soni-jewels-production-files"
