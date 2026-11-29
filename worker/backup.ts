@@ -1,3 +1,4 @@
+import { storage } from './storage'
 import { all, DAY } from './engine'
 import { sha, type Env } from './auth'
 import fixture from './demo-fixture.json' with { type: 'json' }
