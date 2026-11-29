@@ -115,6 +115,7 @@ function Loading() {
     </div>
   )
 }
+
 function Login({
   demo,
   local,
@@ -124,16 +125,84 @@ function Login({
   local: boolean
   success: () => void
 }) {
-  const [visible, setVisible] = useState(false),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(true)
+  const [isSetup, setIsSetup] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
+
+  const checkSetup = useCallback(async () => {
+    setChecking(true)
+    setCheckFailed(false)
+    setError('')
+
+    try {
+      const result = await api<{ required: boolean }>(
+        'setup-status',
+      )
+
+      setIsSetup(result.required && !local)
+    } catch (err) {
+      setCheckFailed(true)
+      setError((err as Error).message)
+    } finally {
+      setChecking(false)
+    }
+  }, [local])
+
+  useEffect(() => {
+    void checkSetup()
+  }, [checkSetup])
+
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const fields = Object.fromEntries(new FormData(event.currentTarget))
+
+    if (busy || checking || checkFailed) return
+
+    const fields = Object.fromEntries(
+      new FormData(event.currentTarget),
+    )
+
     setError('')
+
+    if (isSetup) {
+      const password = String(fields.password ?? '')
+      const confirmPassword = String(
+        fields.confirmPassword ?? '',
+      )
+
+      if (password.length < 8) {
+        setError(
+          'Password must contain at least 8 characters.',
+        )
+        return
+      }
+
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.')
+        return
+      }
+    }
+
     setBusy(true)
+
     try {
-      await api('login', fields)
+      if (isSetup) {
+        await api('setup', {
+          username: fields.username,
+          password: fields.password,
+          confirmPassword: fields.confirmPassword,
+          setupKey: fields.setupKey,
+        })
+      } else {
+        await api('login', {
+          username: fields.username,
+          password: fields.password,
+        })
+      }
+
+      setIsSetup(false)
       success()
     } catch (err) {
       setError((err as Error).message)
@@ -141,6 +210,7 @@ function Login({
       setBusy(false)
     }
   }
+
   return (
     <div className="login-page">
       <div className="login-visual">
@@ -151,68 +221,188 @@ function Login({
             <br />
             transaction.
           </h1>
-          <p>A dedicated workspace for the business behind every piece.</p>
+          <p>
+            A dedicated workspace for the business
+            behind every piece.
+          </p>
         </div>
       </div>
+
       <main className="login-main">
         <Brand />
+
         {demo && (
           <span className="demo-badge">
             <i /> Demo Environment
           </span>
         )}
-        <h2>Welcome back</h2>
-        <p>Sign in to your jewellery workspace.</p>
-        <form onSubmit={login}>
-          <Field label="Username">
-            <input
-              required
-              autoComplete="username"
-              name="username"
-              placeholder="Enter username"
-              defaultValue={local ? 'owner' : ''}
-            />
-          </Field>
-          <Field label="Password">
-            <div className="password-wrap">
-              <input
-                required
-                autoComplete="current-password"
-                name="password"
-                type={visible ? 'text' : 'password'}
-                placeholder="Enter password"
-              />
-              <button
-                className="icon-button"
-                type="button"
-                aria-label={visible ? 'Hide password' : 'Show password'}
-                onClick={() => setVisible((v) => !v)}
-              >
-                {visible ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-          </Field>
-          {error && (
+
+        <h2>
+          {checking
+            ? 'Welcome'
+            : isSetup
+              ? 'Create your account'
+              : 'Welcome back'}
+        </h2>
+
+        <p>
+          {checking
+            ? 'Checking your workspace…'
+            : isSetup
+              ? 'Set up your secure owner account.'
+              : 'Sign in to your jewellery workspace.'}
+        </p>
+
+        {checking ? (
+          <Loading />
+        ) : checkFailed ? (
+          <>
             <p className="form-error" role="alert">
               {error}
             </p>
-          )}
-          <button className="button primary login-submit" disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in'}
-          </button>
-        </form>
-        {local && (
+
+            <button
+              className="button primary login-submit"
+              onClick={() => void checkSetup()}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          <form onSubmit={login}>
+            <Field label="Username">
+              <input
+                required
+                autoComplete="username"
+                name="username"
+                placeholder={
+                  isSetup
+                    ? 'Choose your username'
+                    : 'Enter username'
+                }
+                defaultValue={local ? 'owner' : ''}
+                minLength={isSetup ? 3 : 1}
+                maxLength={isSetup ? 32 : 120}
+                pattern={
+                  isSetup
+                    ? '[a-zA-Z0-9_.\\-]{3,32}'
+                    : undefined
+                }
+                disabled={busy}
+              />
+            </Field>
+
+            <Field label="Password">
+              <div className="password-wrap">
+                <input
+                  required
+                  autoComplete={
+                    isSetup
+                      ? 'new-password'
+                      : 'current-password'
+                  }
+                  name="password"
+                  type={visible ? 'text' : 'password'}
+                  placeholder={
+                    isSetup
+                      ? 'Minimum 8 characters'
+                      : 'Enter password'
+                  }
+                  minLength={isSetup ? 8 : 1}
+                  maxLength={128}
+                  disabled={busy}
+                />
+
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label={
+                    visible
+                      ? 'Hide password'
+                      : 'Show password'
+                  }
+                  onClick={() => setVisible((v) => !v)}
+                >
+                  {visible ? (
+                    <EyeOff size={18} />
+                  ) : (
+                    <Eye size={18} />
+                  )}
+                </button>
+              </div>
+            </Field>
+
+            {isSetup && (
+              <>
+                <Field label="Confirm password">
+                  <input
+                    required
+                    autoComplete="new-password"
+                    name="confirmPassword"
+                    type={visible ? 'text' : 'password'}
+                    placeholder="Re-enter password"
+                    minLength={8}
+                    maxLength={128}
+                    disabled={busy}
+                  />
+                </Field>
+
+                <Field label="One-time setup key">
+                  <input
+                    required
+                    autoComplete="off"
+                    name="setupKey"
+                    type="password"
+                    placeholder="Enter your setup key"
+                    maxLength={256}
+                    disabled={busy}
+                  />
+                </Field>
+
+                <p className="login-note">
+                  Account creation is available only
+                  during initial setup.
+                </p>
+              </>
+            )}
+
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+
+            <button
+              className="button primary login-submit"
+              disabled={busy}
+            >
+              {busy
+                ? isSetup
+                  ? 'Creating account…'
+                  : 'Signing in…'
+                : isSetup
+                  ? 'Create account'
+                  : 'Sign in'}
+            </button>
+          </form>
+        )}
+
+        {local && !isSetup && (
           <p className="login-note">
-            Use the password generated by the local demo setup.
+            Use the password generated by the local
+            demo setup.
           </p>
         )}
+
         <div className="login-safe">
-          <ShieldCheck size={17} /> Owner access
+          <ShieldCheck size={17} />
+          {isSetup ? 'Secure owner setup' : 'Owner access'}
         </div>
       </main>
     </div>
   )
 }
+
 function App() {
   const [env, setEnv] = useState({ demo: false, local: false }),
     [authenticated, setAuthenticated] = useState<boolean>(),
