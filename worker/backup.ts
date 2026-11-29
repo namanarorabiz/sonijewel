@@ -62,7 +62,7 @@ export async function pack(env: Env) {
   } satisfies Archive)
 }
 async function read(env: Env, key: string, hash?: string) {
-  const object = await env.FILES.get(key)
+  const object = await storage(env.DB).get(key)
   if (!object) throw new Error('Backup file unavailable')
   const contents = await object.text()
   if ((await sha(contents)) !== (hash ?? object.customMetadata?.sha256))
@@ -74,7 +74,7 @@ export async function makeBackup(env: Env, requireCurrent = false) {
     id = crypto.randomUUID(),
     digest = await sha(contents)
   const revision = Number((JSON.parse(contents) as Archive).revision)
-  await env.FILES.put('backup/' + id, contents, {
+  await storage(env.DB).put('backup/' + id, contents, {
     customMetadata: { sha256: digest },
   })
   try {
@@ -92,7 +92,7 @@ export async function makeBackup(env: Env, requireCurrent = false) {
       ...(requireCurrent ? [env.DB.prepare('DELETE FROM guards')] : []),
     ])
   } catch (error) {
-    await env.FILES.delete('backup/' + id)
+    await storage(env.DB).delete('backup/' + id)
     if (requireCurrent && /CHECK/.test(String(error)))
       throw new Error(
         'Business records changed during the pre-restore backup. Retry the restore.',
@@ -249,7 +249,7 @@ export async function initializeDemo(env: Env) {
   }
   // Preserve the exact dates of the successful seed even if upload is retried later.
   const contents = await pack(env)
-  await env.FILES.put('demo/original', contents, {
+  await storage(env.DB).put('demo/original', contents, {
     customMetadata: { sha256: await sha(contents) },
     onlyIf: { etagDoesNotMatch: '*' },
   })
