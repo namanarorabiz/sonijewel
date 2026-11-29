@@ -1,0 +1,253 @@
+import { all, DAY, metalSide, settings } from './engine'
+export async function overview(db: D1Database, from: string, to: string) {
+  const today = DAY(),
+    month = today.slice(0, 7) + '-01'
+  const [
+    daily,
+    period,
+    balances,
+    inventory,
+    raw,
+    wip,
+    chart,
+    categories,
+    methods,
+    expenses,
+    activity,
+    orders,
+    rates,
+    outstanding,
+  ] = await Promise.all([
+    all(
+      db,
+      `SELECT COALESCE(SUM(CASE WHEN t.type='sale' AND NOT EXISTS(SELECT 1 FROM transactions r WHERE r.reverses=t.id) THEN amount ELSE 0 END),0) sales, COALESCE(SUM(CASE WHEN t.type='purchase' AND NOT EXISTS(SELECT 1 FROM transactions r WHERE r.reverses=t.id) THEN amount ELSE 0 END),0) purchases FROM transactions t WHERE date=?`,
+      today,
+    ),
+    all(
+      db,
+      `SELECT j.account,SUM(CASE WHEN t.date>=? AND t.date<=? THEN j.amount ELSE 0 END) amount,SUM(CASE WHEN t.date>=? AND t.date<=? THEN j.amount ELSE 0 END) month FROM journal_lines j JOIN transactions t ON t.id=j.transaction_id GROUP BY j.account`,
+      from,
+      to,
+      month,
+      today,
+    ),
+    all(
+      db,
+      'SELECT account,SUM(amount) amount FROM journal_lines GROUP BY account',
+    ),
+    all(
+      db,
+      "SELECT metal,COUNT(*) count,SUM(fine) fine,SUM(cost) cost FROM jewellery WHERE status IN ('Available','Reserved','Under repair','With karigar','Returned') GROUP BY metal",
+    ),
+    all(
+      db,
+      'SELECT metal,SUM(fine) fine,SUM(cost) cost FROM raw_stock GROUP BY metal',
+    ),
+    all(
+      db,
+      "SELECT metal,SUM(fine) fine,SUM(cost) cost FROM jobs WHERE status='Open' GROUP BY metal",
+    ),
+    all(
+      db,
+      `SELECT substr(t.date,1,7) month, SUM(CASE WHEN j.account='sales' THEN -j.amount ELSE 0 END) sales,
+      SUM(CASE WHEN j.account IN ('raw','finished') AND (t.type='purchase' OR (t.type='reversal' AND (SELECT type FROM transactions WHERE id=t.reverses)='purchase')) THEN j.amount ELSE 0 END) purchases,
+      SUM(CASE WHEN j.account IN ('sales','income','cogs','expense','adjust') THEN -j.amount ELSE 0 END) profit
+      FROM journal_lines j JOIN transactions t ON t.id=j.transaction_id WHERE t.date BETWEEN ? AND ? GROUP BY substr(t.date,1,7) ORDER BY month`,
+      from,
+      to,
+    ),
+    all(
+      db,
+      `SELECT json_extract(i.value,'$.category') name,SUM(json_extract(i.value,'$.metalValue')+json_extract(i.value,'$.labour')) amount FROM transactions t,json_each(t.data,'$.items') i WHERE t.type='sale' AND t.date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM transactions r WHERE r.reverses=t.id) GROUP BY 1 ORDER BY 2 DESC`,
+      from,
+      to,
+    ),
+    all(
+      db,
+      `SELECT j.account name,SUM(j.amount) amount FROM journal_lines j JOIN transactions t ON t.id=j.transaction_id WHERE t.type IN ('sale','receipt') AND j.account IN ('cash','bank','upi','card') AND t.date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM transactions r WHERE r.reverses=t.id) GROUP BY j.account`,
+      from,
+      to,
+    ),
+    all(
+      db,
+      `SELECT t.description name,SUM(j.amount) amount FROM journal_lines j JOIN transactions t ON t.id=j.transaction_id WHERE j.account='expense' AND t.date BETWEEN ? AND ? GROUP BY t.description HAVING SUM(j.amount)>0 ORDER BY 2 DESC`,
+      from,
+      to,
+    ),
+    transactions(db, '2000-01-01', '9999-12-31', 8),
+    all(
+      db,
+      "SELECT o.id,o.name,o.expected,o.status,p.name customer FROM orders o JOIN parties p ON p.id=o.party_id WHERE o.status NOT IN ('Cancelled','Delivered','Reversed') ORDER BY expected",
+    ),
+    all(
+      db,
+      'SELECT * FROM rates WHERE effective_at<=? ORDER BY effective_at DESC LIMIT 1',
+      new Date().toISOString(),
+    ),
+    all(
+      db,
+      `SELECT COALESCE(SUM(CASE WHEN balance>0 THEN balance ELSE 0 END),0) receivables,COALESCE(SUM(CASE WHEN balance<0 THEN -balance ELSE 0 END),0) payables FROM (SELECT SUM(amount) balance FROM journal_lines WHERE account IN ('ar','ap','advance') GROUP BY party_id,account)`,
+    ),
+  ])
+  return {
+    today,
+    daily: daily[0],
+    period,
+    balances,
+    inventory,
+    raw,
+    wip,
+    chart,
+    categories,
+    methods,
+    expenses,
+    activity,
+    orders,
+    rate: rates[0],
+    outstanding: outstanding[0],
+  }
+}
+export function transactions(
+  db: D1Database,
+  from: string,
+  to: string,
+  limit = 500,
+) {
+  return all(
+    db,
+    `SELECT t.id,t.reference,t.type,t.date,t.party_id,t.description,t.amount,t.method,t.reverses,t.posted_at,p.name party,
+    CASE WHEN t.reverses IS NOT NULL THEN 'Reversal' WHEN EXISTS(SELECT 1 FROM transactions r WHERE r.reverses=t.id) THEN 'Reversed' ELSE 'Posted' END status,
+    COALESCE(json_extract(t.data,'$.fine'),json_extract(t.data,'$.metalDue'),0) fine,
+    COALESCE(json_extract(t.data,'$.credit'),0) credit,
+    EXISTS(SELECT 1 FROM transactions s WHERE s.type='sale' AND json_extract(s.data,'$.exchange')=t.id AND NOT EXISTS(SELECT 1 FROM transactions r WHERE r.reverses=s.id)) applied
+    FROM transactions t LEFT JOIN parties p ON p.id=t.party_id WHERE t.date BETWEEN ? AND ? ORDER BY t.date DESC,t.rowid DESC LIMIT ?`,
+    from,
+    to,
+    limit,
+  )
+}
+export async function partyLedger(db: D1Database, from: string, to: string) {
+  return all(
+    db,
+    `WITH money_lines AS (
+    SELECT j.party_id,j.account,j.amount,t.date FROM journal_lines j JOIN transactions t ON t.id=j.transaction_id WHERE j.account IN ('ar','ap','advance') AND t.date<=?
+  ), metal_positions AS (
+    SELECT m.party_id,m.metal,m.fine,m.account,t.date,(${metalSide}) direction
+    FROM metal_lines m JOIN transactions t ON t.id=m.transaction_id LEFT JOIN transactions original ON original.id=t.reverses
+    WHERE m.account IN ('party','wip','order-party') AND t.date<=?
+  )
+  SELECT p.name,p.type,p.id,p.phone,p.email,p.address,p.gstin,p.notes,
+    COALESCE((SELECT SUM(amount) FROM money_lines WHERE party_id=p.id),0) money,
+    COALESCE((SELECT SUM(amount) FROM money_lines WHERE party_id=p.id AND account='ar'),0) money_receivable,
+    -COALESCE((SELECT SUM(amount) FROM money_lines WHERE party_id=p.id AND account IN ('ap','advance')),0) money_payable,
+    COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND metal='Gold'),0) gold,
+    COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND metal='Silver'),0) silver,
+    COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND metal='Gold' AND ((direction='receive' AND account='party') OR account='wip')),0) gold_receivable,
+    -COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND metal='Gold' AND ((direction='pay' AND account='party') OR account='order-party')),0) gold_payable,
+    COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND metal='Silver' AND ((direction='receive' AND account='party') OR account='wip')),0) silver_receivable,
+    -COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND metal='Silver' AND ((direction='pay' AND account='party') OR account='order-party')),0) silver_payable,
+    COALESCE((SELECT SUM(amount) FROM money_lines WHERE party_id=p.id AND date<?),0) opening,
+    COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND date<? AND metal='Gold'),0) gold_opening,
+    COALESCE((SELECT SUM(fine) FROM metal_positions WHERE party_id=p.id AND date<? AND metal='Silver'),0) silver_opening
+    FROM parties p ORDER BY p.name`,
+    to,
+    to,
+    from,
+    from,
+    from,
+  )
+}
+export async function snapshot(db: D1Database, from: string, to: string) {
+  const [
+    dash,
+    items,
+    lots,
+    parties,
+    jobs,
+    orders,
+    history,
+    rates,
+    accounts,
+    cfg,
+    audit,
+    backups,
+    books,
+    metalbook,
+    drafts,
+  ] = await Promise.all([
+    overview(db, from, to),
+    all(
+      db,
+      "SELECT i.*,p.name supplier FROM jewellery i LEFT JOIN parties p ON p.id=i.supplier_id WHERE i.status<>'Reversed' ORDER BY i.rowid DESC LIMIT 1000",
+    ),
+    all(
+      db,
+      'SELECT * FROM raw_stock WHERE fine>0 ORDER BY metal,purity DESC,grade',
+    ),
+    partyLedger(db, from, to),
+    all(
+      db,
+      "SELECT j.*,p.name karigar FROM jobs j JOIN parties p ON p.id=j.party_id WHERE j.status<>'Reversed' ORDER BY j.rowid DESC LIMIT 500",
+    ),
+    all(
+      db,
+      "SELECT o.*,p.name customer FROM orders o JOIN parties p ON p.id=o.party_id WHERE o.status<>'Reversed' ORDER BY o.rowid DESC LIMIT 500",
+    ),
+    transactions(db, from, to),
+    all(db, 'SELECT * FROM rates ORDER BY effective_at DESC LIMIT 100'),
+    all(
+      db,
+      `SELECT a.*,COALESCE(SUM(CASE WHEN t.date BETWEEN ? AND ? THEN j.amount ELSE 0 END),0) amount, COALESCE(SUM(CASE WHEN t.date<? THEN j.amount ELSE 0 END),0) opening, COALESCE(SUM(CASE WHEN t.date<=? THEN j.amount ELSE 0 END),0) closing FROM accounts a LEFT JOIN journal_lines j ON j.account=a.code LEFT JOIN transactions t ON t.id=j.transaction_id GROUP BY a.code`,
+      from,
+      to,
+      from,
+      to,
+    ),
+    settings(db),
+    all(
+      db,
+      'SELECT * FROM audit WHERE substr(created_at,1,10) BETWEEN ? AND ? ORDER BY id DESC LIMIT 500',
+      from,
+      to,
+    ),
+    all(db, 'SELECT * FROM backups ORDER BY created_at DESC LIMIT 100'),
+    all(
+      db,
+      `WITH journals AS (
+      SELECT t.id,t.date,t.reference,t.description,t.rowid seq,j.account,SUM(j.amount) amount FROM journal_lines j JOIN transactions t ON t.id=j.transaction_id WHERE t.date<=? GROUP BY t.id,j.account
+    ), running AS (SELECT *,SUM(amount) OVER (PARTITION BY account ORDER BY date,seq) balance FROM journals)
+    SELECT id,date,reference,description,account,amount,balance FROM running WHERE date>=? ORDER BY date DESC,seq DESC LIMIT 2000`,
+      to,
+      from,
+    ),
+    all(
+      db,
+      `SELECT t.date,t.reference,t.description,m.metal,m.account,p.name party,m.fine FROM metal_lines m JOIN transactions t ON t.id=m.transaction_id LEFT JOIN parties p ON p.id=m.party_id WHERE t.date BETWEEN ? AND ? ORDER BY t.date DESC,m.id DESC LIMIT 2000`,
+      from,
+      to,
+    ),
+    all(
+      db,
+      `SELECT d.id,d.type,d.date,p.name party,'Draft' status,'Work in progress' description, 'Draft' reference FROM drafts d LEFT JOIN parties p ON p.id=d.party_id WHERE d.date BETWEEN ? AND ? ORDER BY d.updated_at DESC LIMIT 250`,
+      from,
+      to,
+    ),
+  ])
+  return {
+    dash,
+    items,
+    lots,
+    parties,
+    jobs,
+    orders,
+    history,
+    rates,
+    accounts,
+    settings: cfg,
+    audit,
+    backups,
+    books,
+    metalbook,
+    drafts,
+  }
+}
