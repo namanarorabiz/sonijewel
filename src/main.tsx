@@ -193,7 +193,6 @@ function Login({
           username: fields.username,
           password: fields.password,
           confirmPassword: fields.confirmPassword,
-          setupKey: fields.setupKey,
         })
       } else {
         await api('login', {
@@ -249,7 +248,7 @@ function Login({
           {checking
             ? 'Checking your workspace…'
             : isSetup
-              ? 'Set up your secure owner account.'
+              ? 'Create your owner account.'
               : 'Sign in to your jewellery workspace.'}
         </p>
 
@@ -347,18 +346,6 @@ function Login({
                   />
                 </Field>
 
-                <Field label="One-time setup key">
-                  <input
-                    required
-                    autoComplete="off"
-                    name="setupKey"
-                    type="password"
-                    placeholder="Enter your setup key"
-                    maxLength={256}
-                    disabled={busy}
-                  />
-                </Field>
-
                 <p className="login-note">
                   Account creation is available only
                   during initial setup.
@@ -396,7 +383,7 @@ function Login({
 
         <div className="login-safe">
           <ShieldCheck size={17} />
-          {isSetup ? 'Secure owner setup' : 'Owner access'}
+          {isSetup ? 'Initial owner setup' : 'Owner access'}
         </div>
       </main>
     </div>
