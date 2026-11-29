@@ -1,3 +1,4 @@
+import { storage } from './storage'
 import { z, ZodError } from 'zod'
 import { login, logout, session, type Env } from './auth'
 import { backupFile, initializeDemo, makeBackup, restore } from './backup'
@@ -79,7 +80,7 @@ const readBody = async (request: Request) => {
 }
 let setup: Promise<void> | undefined
 async function prepareDemo(env: Env) {
-  if (env.DEMO !== 'true' || (await env.FILES.head('demo/original'))) return
+  if (env.DEMO !== 'true' || (await storage(env.DB).head('demo/original'))) return
   setup ??= initializeDemo(env).finally(() => {
     setup = undefined
   })
@@ -333,14 +334,14 @@ export default {
         if (!(png || jpg || webp))
           throw new Error('Choose a PNG, JPEG or WebP image under 3 MB')
         const id = crypto.randomUUID()
-        await env.FILES.put('photo/' + id, bytes, {
+        await storage(env.DB).put('photo/' + id, bytes, {
           httpMetadata: { contentType: type },
         })
         return json({ url: '/api/photo/' + id })
       }
       if (path.startsWith('/api/photo/') && request.method === 'GET') {
         const id = z.string().uuid().parse(path.split('/')[3])
-        const object = await env.FILES.get('photo/' + id)
+        const object = await storage(env.DB).get('photo/' + id)
         return object
           ? new Response(object.body, {
               headers: {
