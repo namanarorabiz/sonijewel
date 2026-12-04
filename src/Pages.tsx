@@ -1156,19 +1156,216 @@ export default function Pages({
       ? itemRows.length
       : filtered.length
 
-  const exportRows = () =>
-    csv(
-      paginated
-        ? (report || page)
-            .toLowerCase()
-            .replaceAll(' ', '-') +
-          '-page-' +
-          (pageNo + 1)
-        : page
-            .toLowerCase()
-            .replaceAll(' ', '-'),
-      inventory ? itemRows : filtered,
-    )
+  
+  const exportRows = async () => {
+    if (exportBusy) return
+
+    setExportBusy(true)
+
+    try {
+      let records =
+        inventory ? itemRows : filtered
+
+      if (paginated) {
+        records = []
+
+        let offset = 0
+        let expected: number | undefined
+
+        const [endpoint, query] =
+          taxQuery.split('?')
+
+        const params =
+          new URLSearchParams(query)
+
+        params.set('limit', '500')
+
+        while (true) {
+          params.set(
+            'offset',
+            String(offset),
+          )
+
+          const result = await api<{
+            rows: Row[]
+            totalCount: number
+          }>(
+            endpoint +
+              '?' +
+              params.toString(),
+          )
+
+          if (expected === undefined) {
+            expected = result.totalCount
+          }
+
+          if (
+            expected !== result.totalCount
+          ) {
+            throw new Error(
+              'Records changed during export. Please retry.',
+            )
+          }
+
+          records.push(...result.rows)
+
+          offset += result.rows.length
+
+          if (offset >= expected) break
+
+          if (!result.rows.length) {
+            throw new Error(
+              'Incomplete export. Please retry.',
+            )
+          }
+        }
+      }
+
+      if (!records.length) {
+        notice('No records to export.')
+        return
+      }
+
+      const selectedColumns =
+        inventory ? inventoryCols : columns
+
+      const fields:
+        import('./data').CsvColumn[] = []
+
+      const moneyKeys = [
+        'amount',
+        'balance',
+        'money',
+        'opening',
+        'closing',
+        'cost',
+        'price',
+        'credit',
+        'debit',
+        'shown',
+        'taxable',
+        'cgst',
+        'sgst',
+        'igst',
+        'total_tax',
+        'input_tax',
+      ]
+
+      const weightKeys = [
+        'gross',
+        'fine',
+        'weight',
+        'advance_fine',
+      ]
+
+      for (const [label, key] of
+        selectedColumns) {
+        if (
+          fields.some(
+            (field) => field.key === key,
+          ) ||
+          label === 'Download'
+        ) {
+          continue
+        }
+
+        if (
+          key === 'gold' ||
+          key === 'silver'
+        ) {
+          const rates =
+            page === 'Metal rates'
+
+          fields.push({
+            key,
+            label:
+              label +
+              (rates ? ' (INR)' : ' (g)'),
+            unit:
+              rates ? 'inr' : 'grams',
+          })
+        } else if (
+          moneyKeys.includes(key)
+        ) {
+          fields.push({
+            key,
+            label: label + ' (INR)',
+            unit: 'inr',
+          })
+        } else if (
+          weightKeys.includes(key)
+        ) {
+          fields.push({
+            key,
+            label: label + ' (g)',
+            unit: 'grams',
+          })
+        } else if (
+          ['date', 'expected', 'created_at']
+            .includes(key) ||
+          (key === 'period' &&
+            registerKind === 'daily-sales')
+        ) {
+          fields.push({
+            key,
+            label,
+            unit: 'date',
+          })
+        } else if (
+          key === 'gst_rate_bps'
+        ) {
+          records = records.map((r) => ({
+            ...r,
+            gst_rate_percent:
+              r.gst_rate_bps == null
+                ? null
+                : num(r.gst_rate_bps) / 100,
+          }))
+
+          fields.push({
+            key: 'gst_rate_percent',
+            label: 'GST Rate (%)',
+          })
+        } else {
+          fields.push({ key, label })
+        }
+      }
+
+      if (
+        records.some(
+          (r) => r.reference != null,
+        ) &&
+        !fields.some(
+          (f) => f.key === 'reference',
+        )
+      ) {
+        fields.unshift({
+          key: 'reference',
+          label: 'Reference',
+        })
+      }
+
+      csv(
+        (report || page) +
+          '-' + from +
+          '-to-' + to,
+        records,
+        fields.length
+          ? fields
+          : undefined,
+      )
+
+      notice(
+        records.length +
+          ' records exported successfully.',
+      )
+    } catch (e) {
+      notice((e as Error).message)
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
 
 
   const toolbar = (
