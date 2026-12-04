@@ -429,27 +429,46 @@ export async function post(db: D1Database, payload: unknown) {
   let amount = 0
   let description = text('name')
   let saved: Record<string, unknown> = { request: f, notes: text('notes') }
-  if (type === 'stock' || type === 'purchase' || type === 'exchange') {
+  
+  if (
+    type === 'stock' ||
+    type === 'purchase' ||
+    type === 'exchange'
+  ) {
     const supplier =
       type === 'purchase'
         ? await mustParty('supplier')
         : type === 'exchange'
           ? await mustParty('customer')
           : null
+
     const mode =
       type === 'exchange'
         ? 'old'
         : type === 'stock'
           ? 'finished'
           : z
-              .enum(['finished', 'raw', 'old', 'scrap'])
+              .enum([
+                'finished',
+                'raw',
+                'old',
+                'scrap',
+              ])
               .parse(text('mode', 'finished'))
-    const tax = value('tax'),
-      discount = value('discount')
+
+    const discount = value('discount')
+
     const quantity =
-      type === 'purchase' && mode === 'finished'
-        ? z.coerce.number().int().min(1).max(10).parse(text('quantity', '1'))
+      type === 'purchase' &&
+      mode === 'finished'
+        ? z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(10)
+            .parse(text('quantity', '1'))
         : 1
+
     const fine =
       fineWeight(
         weight('gross'),
@@ -457,7 +476,8 @@ export async function post(db: D1Database, payload: unknown) {
         weight('deductions'),
         purity,
       ) * quantity
-    const cost =
+
+    const baseCost =
       type === 'stock'
         ? value('cost')
         : convert(fine) +
@@ -465,58 +485,275 @@ export async function post(db: D1Database, payload: unknown) {
           value('stoneValue') +
           value('charges') -
           discount
-    if (cost < 0 || (type !== 'stock' && !cost))
-      throw new Error('Check rate, charges and discount')
-    const pendingMetal = type === 'purchase' ? weight('metalDue') : 0
+
+    if (
+      baseCost < 0 ||
+      (type !== 'stock' && !baseCost)
+    )
+      throw new Error(
+        'Check rate, charges and discount',
+      )
+
+    // GST classification and purchase tax.
+
+    const taxMode =
+      type === 'purchase' && text('taxMode')
+        ? z
+            .enum(['gst', 'non-gst'])
+            .parse(text('taxMode'))
+        : 'legacy'
+
+    const purchaseConfig =
+      type === 'purchase'
+        ? await settings(db)
+        : null
+
+    let tax = value('tax')
+    let inputTax = tax
+    let gstRateBps: number | null = null
+    let taxes: ReturnType<typeof gst> | null =
+      null
+
+    let supply = ''
+    let supplierState = ''
+    let taxReason = ''
+
+    if (
+      type === 'purchase' &&
+      purchaseConfig
+    ) {
+      if (taxMode === 'gst') {
+        if (!text('gst'))
+          throw new Error(
+            'Enter the applicable GST rate',
+          )
+
+        gstRateBps = decimal(
+          text('gst'),
+          2,
+        )
+
+        if (gstRateBps > 10000)
+          throw new Error(
+            'Invalid GST rate',
+          )
+
+        supplierState = z
+          .string()
+          .regex(
+            /^\d{2}$/,
+            'Enter the supplier GST state code',
+          )
+          .parse(
+            text(
+              'supplierState',
+              supplier?.gstin.slice(0, 2) ||
+                '',
+            ),
+          )
+
+        supply = z
+          .string()
+          .regex(
+            /^\d{2}$/,
+            'Enter the place of supply state code',
+          )
+          .parse(
+            text(
+              'supply',
+              purchaseConfig.state,
+            ),
+          )
+
+        taxes = gst(
+          baseCost,
+          gstRateBps,
+          supplierState !== supply,
+        )
+
+        tax = taxes.total
+
+        const eligible = z
+          .enum(['yes', 'no'])
+          .parse(
+            text('itcEligible', 'no'),
+          )
+
+        inputTax =
+          eligible === 'yes'
+            ? tax
+            : 0
+
+        if (inputTax > 0) {
+          if (
+            !/^\d{2}[A-Z0-9]{13}$/i.test(
+              supplier?.gstin || '',
+            ) ||
+            !/^\d{2}[A-Z0-9]{13}$/i.test(
+              purchaseConfig.gstin,
+            ) ||
+            !text('invoice')
+          )
+            throw new Error(
+              'Input tax credit requires supplier GSTIN, business GSTIN and supplier invoice number',
+            )
+        }
+      } else if (
+        taxMode === 'non-gst'
+      ) {
+        taxReason = z
+          .string()
+          .min(
+            3,
+            'Enter the reason for non-GST treatment',
+          )
+          .max(250)
+          .parse(text('taxReason'))
+
+        gstRateBps = 0
+        tax = 0
+        inputTax = 0
+
+        taxes = {
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          total: 0,
+        }
+      }
+    }
+
+    // Non-recoverable GST forms part
+    // of the inventory acquisition cost.
+
+    const cost =
+      baseCost + tax - inputTax
+
+    const pendingMetal =
+      type === 'purchase'
+        ? weight('metalDue')
+        : 0
+
     const agree = pendingMetal
       ? proportion(
           pendingMetal,
-          positive(value('settlementRate'), 'Enter an agreed settlement rate'),
+          positive(
+            value('settlementRate'),
+            'Enter an agreed settlement rate',
+          ),
           1000,
         )
       : 0
-    const paid = type === 'stock' ? 0 : value('paid')
-    amount = cost + tax
+
+    const paid =
+      type === 'stock'
+        ? 0
+        : value('paid')
+
+    amount = baseCost + tax
+
     if (paid + agree > amount)
-      throw new Error('Settlement exceeds invoice total')
+      throw new Error(
+        'Settlement exceeds invoice total',
+      )
+
     if (mode === 'finished') {
-      for (let index = 0; index < quantity; index++) {
+      for (
+        let index = 0;
+        index < quantity;
+        index++
+      ) {
         const itemCost =
-          proportion(cost, index + 1, quantity) -
-          proportion(cost, index, quantity)
+          proportion(
+            cost,
+            index + 1,
+            quantity,
+          ) -
+          proportion(
+            cost,
+            index,
+            quantity,
+          )
+
         const item = addItem(
-          index === 0 ? id : crypto.randomUUID(),
+          index === 0
+            ? id
+            : crypto.randomUUID(),
           itemCost,
           supplier?.id ?? null,
           index === 0
             ? {}
-            : { suffix: '-' + String(index + 1).padStart(2, '0') },
+            : {
+                suffix:
+                  '-' +
+                  String(index + 1)
+                    .padStart(2, '0'),
+              },
         )
-        ml(item.metal, 'external', -item.fine)
+
+        ml(
+          item.metal,
+          'external',
+          -item.fine,
+        )
       }
+
       line('finished', cost)
     } else {
-      const lot = await lotAt(metal, purity, mode)
+      const lot = await lotAt(
+        metal,
+        purity,
+        mode,
+      )
+
       changeLot(lot, fine, cost)
+
       ml(metal, 'raw', fine)
       ml(metal, 'external', -fine)
+
       line('raw', cost)
     }
-    if (type === 'stock') line('capital', -cost)
-    else {
-      line('gstinput', tax)
+
+    if (type === 'stock') {
+      line('capital', -cost)
+    } else {
+      line('gstinput', inputTax)
+
       line(method, -paid)
+
       line(
-        type === 'purchase' ? 'ap' : 'advance',
+        type === 'purchase'
+          ? 'ap'
+          : 'advance',
         -(amount - paid - agree),
         supplier?.id ?? null,
       )
-      line('ap-metal', -agree, supplier?.id ?? null)
+
+      line(
+        'ap-metal',
+        -agree,
+        supplier?.id ?? null,
+      )
+
       if (pendingMetal) {
-        ml(metal, 'party', -pendingMetal, party)
-        ml(metal, 'obligation', pendingMetal)
+        ml(
+          metal,
+          'party',
+          -pendingMetal,
+          party,
+        )
+
+        ml(
+          metal,
+          'obligation',
+          pendingMetal,
+        )
       }
-      if (type === 'purchase' && text('invoice'))
+
+      if (
+        type === 'purchase' &&
+        text('invoice')
+      )
         writes.push(
           q(
             'INSERT INTO supplier_invoices VALUES(?,?,?)',
@@ -526,10 +763,14 @@ export async function post(db: D1Database, payload: unknown) {
           ),
         )
     }
+
     description ||=
       type === 'exchange'
-        ? 'Old ' + metal.toLowerCase() + ' exchange'
+        ? 'Old ' +
+          metal.toLowerCase() +
+          ' exchange'
         : metal + ' acquisition'
+
     saved = {
       ...saved,
       fine,
@@ -544,8 +785,27 @@ export async function post(db: D1Database, payload: unknown) {
       agreedValue: agree,
       mode,
       quantity,
+
+      ...(type === 'purchase'
+        ? {
+            taxMode,
+            taxReason,
+            gstRateBps,
+            taxable: baseCost,
+            taxes,
+            inputTax,
+            supply,
+            supplierState,
+            supplier,
+            config: purchaseConfig,
+            invoice: text('invoice'),
+            discount,
+          }
+        : {}),
     }
+
   } else if (type === 'sale') {
+
     const customer = await mustParty('customer')
     const ids = z.array(reference).min(1).max(40).parse(f.items)
     if (new Set(ids).size !== ids.length)
