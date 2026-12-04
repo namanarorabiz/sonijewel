@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Download, Grid2X2, List, Plus, Search } from 'lucide-react'
 import { activityColumns, stockSummary, summary } from './financial'
 import {
@@ -284,7 +284,114 @@ export default function Pages({
     [filterStatus, setFilterStatus] = useState(''),
     [sort, setSort] = useState('Newest'),
     [pageNo, setPageNo] = useState(0)
-  const [report, setReport] = useState(reportOptions[page]?.[0] || '')
+  
+  const [report, setReport] = useState(
+    reportOptions[page]?.[0] || '',
+  )
+
+  const taxRegister =
+    page === 'GST report' &&
+    [
+      'GST sales register',
+      'GST purchase register',
+      'Non-GST sales register',
+      'Non-GST purchase register',
+      'Historical tax records',
+    ].includes(report)
+
+  const [taxResult, setTaxResult] = useState<{
+    query: string
+    snapshot: Snapshot
+    rows: Row[]
+    totalCount: number
+    error?: string
+  }>()
+
+  const taxQuery = taxRegister
+    ? new URLSearchParams({
+        from,
+        to,
+        limit: '25',
+        offset: String(pageNo * 25),
+        search: q.trim(),
+
+        taxMode:
+          report === 'Historical tax records'
+            ? 'Historical'
+            : report.startsWith('Non-GST')
+              ? 'Non-GST'
+              : 'GST',
+
+        ...(report === 'Historical tax records'
+          ? {}
+          : {
+              type: report.includes('purchase')
+                ? 'purchase'
+                : 'sale',
+            }),
+      }).toString()
+    : ''
+
+  const taxCurrent =
+    taxRegister &&
+    taxResult &&
+    taxResult.query === taxQuery &&
+    taxResult.snapshot === data
+      ? taxResult
+      : undefined
+
+  useEffect(() => {
+    if (!taxQuery) return
+
+    let active = true
+
+    const timer = setTimeout(() => {
+      void api<{
+        rows: Row[]
+        totalCount: number
+      }>('gst-report?' + taxQuery)
+        .then((result) => {
+          if (!active) return
+
+          const lastPage = Math.max(
+            0,
+            Math.ceil(result.totalCount / 25) - 1,
+          )
+
+          if (pageNo > lastPage) {
+            setPageNo(lastPage)
+            return
+          }
+
+          setTaxResult({
+            query: taxQuery,
+            snapshot: data,
+            rows: result.rows,
+            totalCount: result.totalCount,
+          })
+        })
+        .catch((error: unknown) => {
+          if (!active) return
+
+          setTaxResult({
+            query: taxQuery,
+            snapshot: data,
+            rows: [],
+            totalCount: 0,
+            error:
+              error instanceof Error
+                ? error.message
+                : String(error),
+          })
+        })
+    }, 250)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [taxQuery, data, pageNo])
+
   const [form, setForm] = useState<{ kind: string; row?: Row }>()
   const [logo, setLogo] = useState<File>()
   const [draft, setDraft] = useState<Row>()
@@ -672,26 +779,8 @@ export default function Pages({
       case 'Non-GST sales register':
       case 'Non-GST purchase register':
       case 'Historical tax records': {
-        const historical =
-          report === 'Historical tax records'
-
-        const transactionType =
-          report.includes('purchase')
-            ? 'purchase'
-            : 'sale'
-
-        const treatment =
-          report.startsWith('Non-GST')
-            ? 'Non-GST'
-            : 'GST'
-
-        rows = (data.taxReport?.rows || [])
-          .filter((r) =>
-            historical
-              ? r.tax_mode === 'Historical'
-              : r.type === transactionType &&
-                r.tax_mode === treatment,
-          )
+              rows = taxCurrent?.rows || []
+        
 
         const taxMoney = (
           label: string,
@@ -797,20 +886,48 @@ export default function Pages({
         break
     }
   }
-  const filtered = rows.filter(
-    (r) => searchMatches(r, q) && (!filterStatus || r.type === filterStatus),
-  )
-  const rowLimit = inventory && layout === 'Gallery' ? 12 : 25
-  const showing = (inventory ? itemRows : filtered).slice(
-    pageNo * rowLimit,
-    (pageNo + 1) * rowLimit,
-  )
-  const total = inventory ? itemRows.length : filtered.length
+  
+  const filtered = taxRegister
+    ? rows
+    : rows.filter(
+        (r) =>
+          searchMatches(r, q) &&
+          (!filterStatus ||
+            r.type === filterStatus),
+      )
+
+  const rowLimit =
+    inventory && layout === 'Gallery'
+      ? 12
+      : 25
+
+  const showing = taxRegister
+    ? filtered
+    : (inventory ? itemRows : filtered).slice(
+        pageNo * rowLimit,
+        (pageNo + 1) * rowLimit,
+      )
+
+  const total = taxRegister
+    ? taxCurrent?.totalCount ?? 0
+    : inventory
+      ? itemRows.length
+      : filtered.length
+
   const exportRows = () =>
     csv(
-      page.toLowerCase().replaceAll(' ', '-'),
+      taxRegister
+        ? report
+            .toLowerCase()
+            .replaceAll(' ', '-') +
+          '-page-' +
+          (pageNo + 1)
+        : page
+            .toLowerCase()
+            .replaceAll(' ', '-'),
       inventory ? itemRows : filtered,
     )
+
   const toolbar = (
     <div className="list-toolbar">
       <label className="search-control">
@@ -953,7 +1070,8 @@ export default function Pages({
           onClick={exportRows}
           disabled={!total}
         >
-          <Download size={16} /> CSV
+                    <Download size={16} />
+          {taxRegister ? 'CSV (this page)' : 'CSV'}
         </button>
       </div>
     </div>
@@ -1094,18 +1212,25 @@ export default function Pages({
             </p>
           )}
 
-          {data.taxReport?.truncated && (
+          
+          {taxRegister && (
             <p>
-              The selected period contains{' '}
-              {data.taxReport.totalCount} tax records.
-              Summary totals include all matching
-              records. Detailed registers and their
-              CSV exports currently include only
-              the latest 500 tax records.
-              Narrow the date range until full
-              pagination is available.
+              All matching tax records are accessible
+              through pagination. Each page displays
+              up to 25 records. CSV currently exports
+              the displayed page only.
             </p>
           )}
+
+          {report === 'Tax journals' &&
+            data.books.length >= 2000 && (
+              <p>
+                Tax journals currently use the latest
+                2,000 accounting journal records.
+                Narrow the date range if necessary.
+              </p>
+            )}
+
 
           {data.taxReport?.totals.some(
             (r) => num(r.incomplete) > 0,
@@ -1218,7 +1343,17 @@ export default function Pages({
           className={'card sheet ' + (inventory ? 'inventory-sheet' : '')}
         >
           {toolbar}
-          {inventory && layout === 'Gallery' ? (
+          
+          {taxRegister && !taxCurrent ? (
+            <p role="status">
+              Loading tax records...
+            </p>
+          ) : taxRegister && taxCurrent?.error ? (
+            <p className="form-error" role="alert">
+              {taxCurrent.error}
+            </p>
+          ) : inventory && layout === 'Gallery' ? (
+
             showing.length ? (
               <div className="gallery">
                 {showing.map((r) => (
