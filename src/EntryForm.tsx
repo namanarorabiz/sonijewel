@@ -330,9 +330,10 @@ export default function EntryForm({
       ]),
       amount('making', 'Making charge / percentage'),
       amount('stoneValue', 'Stone charges (₹)'),
+      
       amount('discount', 'Invoice discount (₹)'),
-            ...taxFields,
-            drop(
+      ...taxFields,
+      drop(
         'exchange',
         'Exchange credit',
         credits.map((r) => [
@@ -340,6 +341,7 @@ export default function EntryForm({
           str(r.reference) + ' · ' + INR(r.credit),
         ]),
       ),
+
       drop(
         'order',
         'Ready order',
