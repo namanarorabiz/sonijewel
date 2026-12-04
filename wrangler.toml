@@ -15,10 +15,12 @@ crons = ["30 * * * *"]
 [vars]
 DEMO = "true"
 
-[[d1_databases]]
+
+[[env.production.d1_databases]]
 binding = "DB"
-database_name = "soni-jewels-demo"
-database_id = "d5b785e5-4ad7-48e6-adf6-64535d0d5d14"
+database_name = "soni-jewels-production"
+database_id = "29d92f8e-869d-4b2d-926d-f7a5e7b37c71"
+
 
 [env.production]
 name = "soni-jewels-erp"
