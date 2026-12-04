@@ -1,5 +1,12 @@
 import { useState } from 'react'
-import { Download, Printer, RotateCcw } from 'lucide-react'
+
+import {
+  Download,
+  Printer,
+  RotateCcw,
+  MessageCircle,
+} from 'lucide-react'
+
 import { Brand, Field, Select, Table } from './components'
 import {
   api,
@@ -947,6 +954,114 @@ export default function TransactionDetail({
   const journal = record.data.journal as Row[] | undefined,
     metal = record.data.metals as Row[] | undefined
   const canReverse = record.type !== 'reversal'
+  
+  function shareWhatsApp() {
+    const d = record.data
+    const row = record as unknown as Row
+    const config = (d.config ?? {}) as Row
+
+    if (num(row.is_reversed)) {
+      notice('This transaction is reversed.')
+      return
+    }
+
+    let phone = str(row.party_phone)
+      .replace(/\D/g, '')
+
+    if (phone.length === 11 &&
+        phone.startsWith('0')) {
+      phone = phone.slice(1)
+    }
+
+    if (phone.length === 10) {
+      phone = '91' + phone
+    }
+
+    if (!/^[1-9]\d{7,14}$/.test(phone)) {
+      notice(
+        'Please save a valid party mobile number first.',
+      )
+      return
+    }
+
+    const labels: Record<string, string> = {
+      sale: 'Sales Invoice',
+      purchase: 'Purchase Voucher',
+      receipt: 'Receipt Voucher',
+      payment: 'Payment Voucher',
+    }
+
+    const lines = [
+      ...(demo ? ['DEMO DOCUMENT'] : []),
+
+      '*' +
+        str(config.name || "Soni Jewel's") +
+        '*',
+
+      '*' + labels[record.type] + '*',
+
+      '',
+      'Dear ' + (record.party || 'Customer'),
+      '',
+      'Reference: ' + record.reference,
+      'Date: ' + date(record.date),
+      'Particulars: ' + record.description,
+      'Amount: ' + INR(record.amount, true),
+    ]
+
+    if (
+      ['sale', 'purchase'].includes(record.type)
+    ) {
+      if (d.taxable != null) {
+        lines.push(
+          'Value before tax: ' +
+            INR(d.taxable, true),
+        )
+      }
+
+      const taxes = (d.taxes ?? {}) as Row
+
+      for (const key of [
+        'cgst', 'sgst', 'igst',
+      ]) {
+        if (num(taxes[key]) > 0) {
+          lines.push(
+            key.toUpperCase() + ': ' +
+              INR(taxes[key], true),
+          )
+        }
+      }
+
+      if (d.paid != null) {
+        lines.push(
+          'Amount settled in money: ' +
+            INR(d.paid, true),
+        )
+      }
+    } else {
+      lines.push(
+        'Payment method: ' +
+          title(record.method),
+      )
+    }
+
+    lines.push(
+      '',
+      'Thank you.',
+      str(config.name || "Soni Jewel's"),
+    )
+
+    window.open(
+      'https://wa.me/' +
+        phone +
+        '?text=' +
+        encodeURIComponent(lines.join('\n')),
+      '_blank',
+      'noopener,noreferrer',
+    )
+  }
+
+
   async function correction(withReplacement: boolean) {
     setBusy(true)
     setError('')
@@ -1107,6 +1222,25 @@ export default function TransactionDetail({
             <button className="button primary" onClick={() => window.print()}>
               <Printer size={16} /> Print / PDF
             </button>
+            
+            {!num(
+              (record as unknown as Row)
+                .is_reversed,
+            ) && (
+              <button
+                className="button primary"
+                style={{
+                  background: '#128C7E',
+                  borderColor: '#128C7E',
+                  color: '#ffffff',
+                }}
+                onClick={shareWhatsApp}
+              >
+                <MessageCircle size={17} />
+                Share on WhatsApp
+              </button>
+            )}
+
           </>
         )}
       </footer>
