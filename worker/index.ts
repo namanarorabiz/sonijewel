@@ -908,43 +908,80 @@ export default {
           .date()
           .parse(url.searchParams.get('to'))
 
+        
         return json(
           await all(
             env.DB,
-            `SELECT t.id,t.date,t.reference,t.description,
-            COALESCE(
-              (SELECT SUM(j.amount)
-              FROM journal_lines j
-              WHERE j.transaction_id=t.id
-              AND j.party_id=?
-              AND j.account IN ('ar','ap','advance')),0
-            ) money,
-            COALESCE(
-              (SELECT SUM(fine)
-              FROM metal_lines m
-              WHERE m.transaction_id=t.id
-              AND m.party_id=?
-              AND m.metal='Gold'),0
-            ) gold,
-            COALESCE(
-              (SELECT SUM(fine)
-              FROM metal_lines m
-              WHERE m.transaction_id=t.id
-              AND m.party_id=?
-              AND m.metal='Silver'),0
-            ) silver
+            `SELECT
+              t.id,
+              t.date,
+              t.reference,
+              t.description,
+
+              COALESCE(
+                (SELECT SUM(j.amount)
+                 FROM journal_lines j
+                 WHERE j.transaction_id=t.id
+                 AND j.party_id=?
+                 AND j.account IN
+                   ('ar','ap','advance')),0
+              ) AS money,
+
+              COALESCE(
+                (SELECT SUM(m.fine)
+                 FROM metal_lines m
+                 WHERE m.transaction_id=t.id
+                 AND m.party_id=?
+                 AND m.metal='Gold'
+                 AND m.account IN
+                   ('party','wip','order-party')),0
+              ) AS gold,
+
+              COALESCE(
+                (SELECT SUM(m.fine)
+                 FROM metal_lines m
+                 WHERE m.transaction_id=t.id
+                 AND m.party_id=?
+                 AND m.metal='Silver'
+                 AND m.account IN
+                   ('party','wip','order-party')),0
+              ) AS silver
+
             FROM transactions t
-            WHERE party_id=?
-            AND date BETWEEN ? AND ?
-            ORDER BY date,rowid`,
-            id,
+
+            WHERE t.date BETWEEN ? AND ?
+
+            AND (
+              t.party_id=?
+
+              OR EXISTS (
+                SELECT 1
+                FROM journal_lines j
+                WHERE j.transaction_id=t.id
+                AND j.party_id=?
+              )
+
+              OR EXISTS (
+                SELECT 1
+                FROM metal_lines m
+                WHERE m.transaction_id=t.id
+                AND m.party_id=?
+              )
+            )
+
+            ORDER BY t.date,t.rowid`,
+
             id,
             id,
             id,
             from,
             to,
+            id,
+            id,
+            id,
           ),
         )
+
       }
 
       // Create or update party.
