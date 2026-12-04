@@ -157,7 +157,266 @@ export async function partyLedger(db: D1Database, from: string, to: string) {
     from,
   )
 }
-export async function snapshot(db: D1Database, from: string, to: string) {
+
+export async function gstReport(
+  db: D1Database,
+  from: string,
+  to: string,
+) {
+  const source = `
+    WITH tax_source AS (
+      SELECT
+        t.id,
+        t.reference,
+        t.date,
+        t.description,
+        t.rowid AS seq,
+        t.amount AS amount,
+        p.name AS party,
+        COALESCE(o.type, t.type) AS type,
+        COALESCE(o.data, t.data) AS source_data,
+
+        CASE
+          WHEN t.type = 'reversal' THEN -1
+          ELSE 1
+        END AS direction,
+
+        CASE
+          WHEN t.type = 'reversal' THEN 'Reversal'
+          WHEN EXISTS(
+            SELECT 1 FROM transactions r
+            WHERE r.reverses = t.id
+          ) THEN 'Reversed'
+          ELSE 'Posted'
+        END AS status
+
+      FROM transactions t
+
+      LEFT JOIN transactions o
+        ON o.id = t.reverses
+
+      LEFT JOIN parties p
+        ON p.id = t.party_id
+
+      WHERE t.date BETWEEN ? AND ?
+
+      AND COALESCE(o.type, t.type)
+        IN ('sale', 'purchase')
+    ),
+
+    tax_rows AS (
+      SELECT
+        id,
+        reference,
+        date,
+        description,
+        party,
+        type,
+        status,
+        seq,
+        direction,
+        amount,
+
+        CASE
+          WHEN json_extract(
+            source_data, '$.taxMode'
+          ) = 'gst' THEN 'GST'
+
+          WHEN json_extract(
+            source_data, '$.taxMode'
+          ) = 'non-gst' THEN 'Non-GST'
+
+          ELSE 'Historical'
+        END AS tax_mode,
+
+        json_extract(
+          source_data, '$.taxReason'
+        ) AS tax_reason,
+
+        json_extract(
+          source_data, '$.gstRateBps'
+        ) AS gst_rate_bps,
+
+        json_extract(
+          source_data, '$.supply'
+        ) AS supply,
+
+        json_extract(
+          source_data, '$.supplierState'
+        ) AS supplier_state,
+
+        json_extract(
+          source_data, '$.invoice'
+        ) AS supplier_invoice,
+
+        direction * COALESCE(
+          json_extract(
+            source_data, '$.taxable'
+          ),
+
+          CASE
+            WHEN type = 'purchase'
+              THEN json_extract(
+                source_data, '$.cost'
+              )
+          END
+        ) AS taxable,
+
+        direction * json_extract(
+          source_data, '$.taxes.cgst'
+        ) AS cgst,
+
+        direction * json_extract(
+          source_data, '$.taxes.sgst'
+        ) AS sgst,
+
+        direction * json_extract(
+          source_data, '$.taxes.igst'
+        ) AS igst,
+
+        direction * COALESCE(
+          json_extract(
+            source_data, '$.taxes.total'
+          ),
+          json_extract(
+            source_data, '$.tax'
+          )
+        ) AS total_tax,
+
+        CASE
+          WHEN type = 'purchase'
+            THEN direction * COALESCE(
+              json_extract(
+                source_data, '$.inputTax'
+              ),
+              json_extract(
+                source_data, '$.tax'
+              )
+            )
+          ELSE 0
+        END AS input_tax
+
+      FROM tax_source
+    )
+  `
+
+  const [rows, totals] = await Promise.all([
+    all(
+      db,
+      source + `
+        SELECT *
+        FROM tax_rows
+        ORDER BY date DESC, seq DESC
+        LIMIT 500
+      `,
+      from,
+      to,
+    ),
+
+    all<{
+      type: string
+      tax_mode: string
+      entry_count: number
+      net_count: number
+      taxable: number
+      cgst: number
+      sgst: number
+      igst: number
+      total_tax: number
+      input_tax: number
+      amount: number
+      incomplete: number
+    }>(
+      db,
+      source + `
+        SELECT
+          type,
+          tax_mode,
+
+          COUNT(*) AS entry_count,
+
+          SUM(direction) AS net_count,
+
+          COALESCE(
+            SUM(taxable), 0
+          ) AS taxable,
+
+          COALESCE(
+            SUM(cgst), 0
+          ) AS cgst,
+
+          COALESCE(
+            SUM(sgst), 0
+          ) AS sgst,
+
+          COALESCE(
+            SUM(igst), 0
+          ) AS igst,
+
+          COALESCE(
+            SUM(total_tax), 0
+          ) AS total_tax,
+
+          COALESCE(
+            SUM(input_tax), 0
+          ) AS input_tax,
+
+          COALESCE(
+            SUM(amount), 0
+          ) AS amount,
+
+          SUM(
+            CASE
+              WHEN taxable IS NULL
+                OR total_tax IS NULL
+                OR (
+                  total_tax <> 0 AND (
+                    cgst IS NULL
+                    OR sgst IS NULL
+                    OR igst IS NULL
+                  )
+                )
+                OR (
+                  type = 'purchase'
+                  AND input_tax IS NULL
+                )
+              THEN 1
+              ELSE 0
+            END
+          ) AS incomplete
+
+        FROM tax_rows
+
+        GROUP BY type, tax_mode
+
+        ORDER BY type, tax_mode
+      `,
+      from,
+      to,
+    ),
+  ])
+
+  const totalCount = totals.reduce(
+    (sum, row) => sum + row.entry_count,
+    0,
+  )
+
+  return {
+    from,
+    to,
+    rows,
+    totals,
+    totalCount,
+    truncated: totalCount > rows.length,
+  }
+}
+
+export async function snapshot(
+  db: D1Database,
+  from: string,
+  to: string,
+) {
+
   const [
     dash,
     items,
@@ -247,7 +506,8 @@ export async function snapshot(db: D1Database, from: string, to: string) {
     audit,
     backups,
     books,
-    metalbook,
+        metalbook,
     drafts,
+    taxReport: await gstReport(db, from, to),
   }
 }
