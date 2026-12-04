@@ -955,6 +955,69 @@ export default function TransactionDetail({
     metal = record.data.metals as Row[] | undefined
   const canReverse = record.type !== 'reversal'
   
+  async function sharePDF(file: File) {
+    const row = record as unknown as Row
+
+    if (num(row.is_reversed)) {
+      notice('This transaction is reversed.')
+      return
+    }
+
+    if (
+      !file.name.toLowerCase().endsWith('.pdf')
+    ) {
+      notice('Please select a PDF document.')
+      return
+    }
+
+    const config =
+      (record.data.config ?? {}) as Row
+
+    const business = str(
+      config.name || "Soni Jewel's",
+    )
+
+    const message = [
+      ...(demo ? ['DEMO DOCUMENT'] : []),
+      business,
+      'Dear ' +
+        (record.party || 'Customer'),
+      'Document: ' + record.reference,
+      'Date: ' + date(record.date),
+      '',
+      'Please find the document attached.',
+      'Thank you.',
+    ].join('\n')
+
+    if (
+      navigator.share &&
+      navigator.canShare?.({
+        files: [file],
+      })
+    ) {
+      try {
+        await navigator.share({
+          title: record.reference,
+          text: message,
+          files: [file],
+        })
+
+        return
+      } catch (e) {
+        if (
+          (e as Error).name === 'AbortError'
+        ) {
+          return
+        }
+      }
+    }
+
+    notice(
+      'Open WhatsApp using Share on WhatsApp and attach your saved PDF manually.',
+    )
+  }
+
+
   function shareWhatsApp() {
     const d = record.data
     const row = record as unknown as Row
@@ -1239,6 +1302,38 @@ export default function TransactionDetail({
                 <MessageCircle size={17} />
                 Share on WhatsApp
               </button>
+            )}
+
+            {!num(
+              (record as unknown as Row)
+                .is_reversed,
+            ) && (
+              <label
+                className="button subtle"
+                style={{
+                  cursor: 'pointer',
+                  color: '#128C7E',
+                }}
+              >
+                <MessageCircle size={17} />
+                Share PDF
+
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file =
+                      e.currentTarget.files?.[0]
+
+                    e.currentTarget.value = ''
+
+                    if (file) {
+                      await sharePDF(file)
+                    }
+                  }}
+                />
+              </label>
             )}
 
           </>
