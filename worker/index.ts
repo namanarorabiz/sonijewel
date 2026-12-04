@@ -1,4 +1,3 @@
-
 import { storage } from './storage'
 import { z, ZodError } from 'zod'
 import {
@@ -7,10 +6,21 @@ import {
   session,
   setupRequired,
   setupOwner,
+  recoveryConfigured,
+  setRecoveryKey,
+  resetPassword,
   type Env,
 } from './auth'
-import { backupFile, initializeDemo, makeBackup, restore } from './backup'
+
+import {
+  backupFile,
+  initializeDemo,
+  makeBackup,
+  restore,
+} from './backup'
+
 import { snapshot } from './data'
+
 import {
   all,
   DAY,
@@ -20,6 +30,7 @@ import {
   settings,
   settingsDefaults,
 } from './engine'
+
 import { decimal } from './math'
 
 const headers = {
@@ -33,30 +44,41 @@ const json = (
   data: unknown,
   status = 200,
   extra: Record<string, string> = {},
-) => Response.json(data, {
-  status,
-  headers: { ...headers, ...extra },
-})
+) =>
+  Response.json(data, {
+    status,
+    headers: { ...headers, ...extra },
+  })
 
 const fail = (error: unknown) => {
   if (error instanceof ZodError)
     return json(
       {
         error: error.issues
-          .map((issue) => issue.path.join('.') + ': ' + issue.message)
+          .map(
+            (issue) =>
+              issue.path.join('.') +
+              ': ' +
+              issue.message,
+          )
           .join(' · '),
       },
       400,
     )
 
-  const message = error instanceof Error
-    ? error.message
-    : String(error)
+  const message =
+    error instanceof Error
+      ? error.message
+      : String(error)
 
   if (/D1_ERROR|D1_EXEC_ERROR/.test(message)) {
     console.error(message)
+
     return json(
-      { error: 'The database could not complete this operation.' },
+      {
+        error:
+          'The database could not complete this operation.',
+      },
       409,
     )
   }
@@ -64,7 +86,10 @@ const fail = (error: unknown) => {
   return json({ error: message }, 400)
 }
 
-const bytesUpTo = async (request: Request, max: number) => {
+const bytesUpTo = async (
+  request: Request,
+  max: number,
+) => {
   const reader = request.body?.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -102,7 +127,11 @@ const bytesUpTo = async (request: Request, max: number) => {
 }
 
 const readBody = async (request: Request) => {
-  if (!request.headers.get('Content-Type')?.includes('application/json'))
+  if (
+    !request.headers
+      .get('Content-Type')
+      ?.includes('application/json')
+  )
     throw new Error('JSON is required')
 
   return JSON.parse(
@@ -118,7 +147,8 @@ async function prepareDemo(env: Env) {
   if (
     env.DEMO !== 'true' ||
     (await storage(env.DB).head('demo/original'))
-  ) return
+  )
+    return
 
   setup ??= initializeDemo(env).finally(() => {
     setup = undefined
@@ -132,12 +162,21 @@ export default {
     const url = new URL(request.url),
       path = url.pathname.replace(/\/$/, '')
 
-    if (!path.startsWith('/api/')) {
-      const response = await env.ASSETS.fetch(request)
-      const secured = new Headers(response.headers)
+    // Serve application assets.
 
-      for (const [key, value] of Object.entries(headers))
-        if (key !== 'Cache-Control') secured.set(key, value)
+    if (!path.startsWith('/api/')) {
+      const response =
+        await env.ASSETS.fetch(request)
+
+      const secured = new Headers(
+        response.headers,
+      )
+
+      for (const [key, value] of Object.entries(
+        headers,
+      ))
+        if (key !== 'Cache-Control')
+          secured.set(key, value)
 
       secured.set(
         'Content-Security-Policy',
@@ -151,15 +190,23 @@ export default {
     }
 
     try {
+      // Protect requests against invalid origins.
+
       if (
         request.method !== 'GET' &&
-        request.headers.get('Origin') !== url.origin &&
-        !(env.LOCAL_DEMO === 'true' &&
-          request.headers.get('Origin') === null)
+        request.headers.get('Origin') !==
+          url.origin &&
+        !(
+          env.LOCAL_DEMO === 'true' &&
+          request.headers.get('Origin') === null
+        )
       )
-        return json({ error: 'Request origin rejected' }, 403)
+        return json(
+          { error: 'Request origin rejected' },
+          403,
+        )
 
-      // Environment information
+      // Environment information.
 
       if (
         path === '/api/environment' &&
@@ -170,7 +217,7 @@ export default {
           local: env.LOCAL_DEMO === 'true',
         })
 
-      // Check whether owner account setup is required
+      // Check owner setup status.
 
       if (
         path === '/api/setup-status' &&
@@ -183,7 +230,7 @@ export default {
         })
       }
 
-      // Create first owner account without setup key
+      // Initial owner account setup.
 
       if (
         path === '/api/setup' &&
@@ -191,7 +238,10 @@ export default {
       ) {
         if (env.DEMO !== 'true') {
           return json(
-            { error: 'Open account setup is disabled in production.' },
+            {
+              error:
+                'Open account setup is disabled in production.',
+            },
             403,
           )
         }
@@ -202,14 +252,28 @@ export default {
           confirmPassword,
         } = z
           .object({
-            username: z.string().trim().min(3).max(32),
-            password: z.string().min(8).max(128),
-            confirmPassword: z.string().min(8).max(128),
+            username: z
+              .string()
+              .trim()
+              .min(3)
+              .max(32),
+
+            password: z
+              .string()
+              .min(8)
+              .max(128),
+
+            confirmPassword: z
+              .string()
+              .min(8)
+              .max(128),
           })
           .parse(await readBody(request))
 
         if (password !== confirmPassword) {
-          throw new Error('Passwords do not match.')
+          throw new Error(
+            'Passwords do not match.',
+          )
         }
 
         const cookie = await setupOwner(
@@ -229,7 +293,7 @@ export default {
         )
       }
 
-      // Owner login
+      // Owner login.
 
       if (
         path === '/api/login' &&
@@ -237,8 +301,16 @@ export default {
       ) {
         const { username, password } = z
           .object({
-            username: z.string().trim().min(1).max(120),
-            password: z.string().min(1).max(128),
+            username: z
+              .string()
+              .trim()
+              .min(1)
+              .max(120),
+
+            password: z
+              .string()
+              .min(1)
+              .max(128),
           })
           .parse(await readBody(request))
 
@@ -256,12 +328,86 @@ export default {
         )
       }
 
-      // All remaining APIs require authentication
+      // NEW: Forgot Password.
+      // Public endpoint protected by recovery key
+      // verification and rate limiting in auth.ts.
+
+      if (
+        path === '/api/password-reset' &&
+        request.method === 'POST'
+      ) {
+        const {
+          username,
+          recoveryKey,
+          newPassword,
+          confirmPassword,
+        } = z
+          .object({
+            username: z
+              .string()
+              .trim()
+              .min(1)
+              .max(128),
+
+            recoveryKey: z
+              .string()
+              .min(8)
+              .max(128),
+
+            newPassword: z
+              .string()
+              .min(8)
+              .max(128),
+
+            confirmPassword: z
+              .string()
+              .min(8)
+              .max(128),
+          })
+          .parse(await readBody(request))
+
+        if (newPassword !== confirmPassword) {
+          throw new Error(
+            'Passwords do not match.',
+          )
+        }
+
+        if (newPassword === recoveryKey) {
+          throw new Error(
+            'Password must be different from your recovery key.',
+          )
+        }
+
+        const cookie = await resetPassword(
+          request,
+          env,
+          username,
+          recoveryKey,
+          newPassword,
+        )
+
+        return json(
+          {
+            ok: true,
+            message:
+              'Password reset successfully. Please sign in with your new password.',
+          },
+          200,
+          { 'Set-Cookie': cookie },
+        )
+      }
+
+      // All remaining APIs require authentication.
 
       const owner = await session(request, env)
 
       if (!owner)
-        return json({ error: 'Please sign in.' }, 401)
+        return json(
+          { error: 'Please sign in.' },
+          401,
+        )
+
+      // Current authenticated session.
 
       if (
         path === '/api/session' &&
@@ -269,17 +415,95 @@ export default {
       )
         return json(owner)
 
+      // Owner logout.
+
       if (
         path === '/api/logout' &&
         request.method === 'POST'
       )
         return json({ ok: true }, 200, {
-          'Set-Cookie': await logout(request, env),
+          'Set-Cookie': await logout(
+            request,
+            env,
+          ),
         })
+
+      // NEW: Check recovery key status.
+      // Only accessible to authenticated owner.
+
+      if (
+        path === '/api/recovery-status' &&
+        request.method === 'GET'
+      ) {
+        return json({
+          configured:
+            await recoveryConfigured(env),
+        })
+      }
+
+      // NEW: Configure manually selected recovery key.
+      // Requires authenticated owner and current password.
+
+      if (
+        path === '/api/recovery-key' &&
+        request.method === 'POST'
+      ) {
+        const {
+          currentPassword,
+          recoveryKey,
+          confirmRecoveryKey,
+        } = z
+          .object({
+            currentPassword: z
+              .string()
+              .min(8)
+              .max(128),
+
+            recoveryKey: z
+              .string()
+              .min(8)
+              .max(128),
+
+            confirmRecoveryKey: z
+              .string()
+              .min(8)
+              .max(128),
+          })
+          .parse(await readBody(request))
+
+        if (
+          recoveryKey !== confirmRecoveryKey
+        ) {
+          throw new Error(
+            'Recovery keys do not match.',
+          )
+        }
+
+        if (recoveryKey === currentPassword) {
+          throw new Error(
+            'Recovery key must be different from your password.',
+          )
+        }
+
+        const result = await setRecoveryKey(
+          request,
+          env,
+          currentPassword,
+          recoveryKey,
+        )
+
+        return json({
+          ...result,
+          ok: true,
+          configured: true,
+        })
+      }
+
+      // Prepare existing demo environment.
 
       await prepareDemo(env)
 
-      // Dashboard snapshot
+      // Dashboard snapshot.
 
       if (
         path === '/api/snapshot' &&
@@ -289,20 +513,29 @@ export default {
           .date()
           .parse(
             url.searchParams.get('from') ||
-              DAY().replace(/-\d\d-\d\d$/, '-01-01'),
+              DAY().replace(
+                /-\d\d-\d\d$/,
+                '-01-01',
+              ),
           )
 
         const to = z.iso
           .date()
-          .parse(url.searchParams.get('to') || DAY())
+          .parse(
+            url.searchParams.get('to') || DAY(),
+          )
 
         if (from > to)
-          throw new Error('Start date must be before end date')
+          throw new Error(
+            'Start date must be before end date',
+          )
 
-        return json(await snapshot(env.DB, from, to))
+        return json(
+          await snapshot(env.DB, from, to),
+        )
       }
 
-      // Save transaction draft
+      // Save transaction draft.
 
       if (
         path === '/api/drafts' &&
@@ -338,14 +571,16 @@ export default {
         return json({ id: entry.id })
       }
 
-      // Delete draft
+      // Delete draft.
 
       if (
         path === '/api/drafts/delete' &&
         request.method === 'POST'
       ) {
         const { id } = z
-          .object({ id: z.string().uuid() })
+          .object({
+            id: z.string().uuid(),
+          })
           .parse(await readBody(request))
 
         await env.DB.prepare(
@@ -357,24 +592,30 @@ export default {
         return json({ ok: true })
       }
 
-      // Retrieve draft
+      // Retrieve draft.
 
       if (
         path.startsWith('/api/drafts/') &&
         request.method === 'GET'
       ) {
-        const id = z.string().uuid().parse(
-          path.split('/')[3],
-        )
+        const id = z
+          .string()
+          .uuid()
+          .parse(path.split('/')[3])
 
-        const [draft] = await all<{ data: string }>(
+        const [draft] = await all<{
+          data: string
+        }>(
           env.DB,
           'SELECT * FROM drafts WHERE id=?',
           id,
         )
 
         if (!draft)
-          return json({ error: 'Draft unavailable' }, 404)
+          return json(
+            { error: 'Draft unavailable' },
+            404,
+          )
 
         return json({
           ...draft,
@@ -382,28 +623,34 @@ export default {
         })
       }
 
-      // Post transaction
+      // Post transaction.
 
       if (
         path === '/api/transactions' &&
         request.method === 'POST'
       )
         return json(
-          await post(env.DB, await readBody(request)),
+          await post(
+            env.DB,
+            await readBody(request),
+          ),
           201,
         )
 
-      // Retrieve transaction
+      // Retrieve transaction.
 
       if (
         path.startsWith('/api/transactions/') &&
         request.method === 'GET'
       ) {
-        const id = z.string().uuid().parse(
-          path.split('/')[3],
-        )
+        const id = z
+          .string()
+          .uuid()
+          .parse(path.split('/')[3])
 
-        const [record] = await all<{ data: string }>(
+        const [record] = await all<{
+          data: string
+        }>(
           env.DB,
           `SELECT t.*,p.name party
           FROM transactions t
@@ -414,7 +661,10 @@ export default {
 
         if (!record)
           return json(
-            { error: 'Transaction unavailable' },
+            {
+              error:
+                'Transaction unavailable',
+            },
             404,
           )
 
@@ -424,7 +674,7 @@ export default {
         })
       }
 
-      // Reverse transaction
+      // Reverse transaction.
 
       if (
         path === '/api/reverse' &&
@@ -442,23 +692,24 @@ export default {
         )
       }
 
-      // Party transaction history
+      // Party transaction history.
 
       if (
         path === '/api/party-history' &&
         request.method === 'GET'
       ) {
-        const id = z.string().uuid().parse(
-          url.searchParams.get('id'),
-        )
+        const id = z
+          .string()
+          .uuid()
+          .parse(url.searchParams.get('id'))
 
-        const from = z.iso.date().parse(
-          url.searchParams.get('from'),
-        )
+        const from = z.iso
+          .date()
+          .parse(url.searchParams.get('from'))
 
-        const to = z.iso.date().parse(
-          url.searchParams.get('to'),
-        )
+        const to = z.iso
+          .date()
+          .parse(url.searchParams.get('to'))
 
         return json(
           await all(
@@ -499,7 +750,7 @@ export default {
         )
       }
 
-      // Create or update party
+      // Create or update party.
 
       if (
         path === '/api/parties' &&
@@ -514,12 +765,19 @@ export default {
         const p = z
           .object({
             id: z.string().uuid().optional(),
-            name: z.string().trim().min(2).max(120),
+
+            name: z
+              .string()
+              .trim()
+              .min(2)
+              .max(120),
+
             type: z.enum([
               'customer',
               'supplier',
               'karigar',
             ]),
+
             phone: small,
             email: small,
             address: small,
@@ -528,7 +786,8 @@ export default {
           })
           .parse(await readBody(request))
 
-        const id = p.id ?? crypto.randomUUID()
+        const id =
+          p.id ?? crypto.randomUUID()
 
         await env.DB.batch([
           env.DB.prepare(
@@ -556,7 +815,9 @@ export default {
           env.DB.prepare(
             'INSERT INTO audit(action,entity) VALUES(?,?)',
           ).bind(
-            p.id ? 'Updated party' : 'Created party',
+            p.id
+              ? 'Updated party'
+              : 'Created party',
             p.name,
           ),
         ])
@@ -564,7 +825,7 @@ export default {
         return json({ id })
       }
 
-      // Update metal rates
+      // Update metal rates.
 
       if (
         path === '/api/rates' &&
@@ -574,8 +835,19 @@ export default {
           .object({
             gold: z.string(),
             silver: z.string(),
-            gold_basis: z.coerce.number().int().min(1).max(1000),
-            silver_basis: z.coerce.number().int().min(1).max(1000),
+
+            gold_basis: z.coerce
+              .number()
+              .int()
+              .min(1)
+              .max(1000),
+
+            silver_basis: z.coerce
+              .number()
+              .int()
+              .min(1)
+              .max(1000),
+
             effective_at: z.iso.datetime(),
           })
           .parse(await readBody(request))
@@ -584,7 +856,7 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare(
-            'INSERT INTO rates VALUES(?,?,?,?,?,?)',
+            'INSERT INTO rates VALUES(?,?,?,?,?,?,?)',
           ).bind(
             id,
             body.effective_at,
@@ -602,7 +874,7 @@ export default {
         return json({ id })
       }
 
-      // Business settings
+      // Business settings.
 
       if (
         path === '/api/settings' &&
@@ -617,12 +889,18 @@ export default {
 
         if (
           raw.logo &&
-          !/^\/api\/photo\/[0-9a-f-]{36}$/i.test(raw.logo)
+          !/^\/api\/photo\/[0-9a-f-]{36}$/i.test(
+            raw.logo,
+          )
         )
-          throw new Error('Upload an invoice logo')
+          throw new Error(
+            'Upload an invoice logo',
+          )
 
-        const values = Object.entries(raw).filter(
-          ([key]) => Object.hasOwn(settingsDefaults, key),
+        const values = Object.entries(
+          raw,
+        ).filter(([key]) =>
+          Object.hasOwn(settingsDefaults, key),
         )
 
         if (
@@ -637,14 +915,20 @@ export default {
           raw.gst !== undefined &&
           decimal(raw.gst, 2) > 10000
         )
-          throw new Error('Invalid default GST rate')
+          throw new Error(
+            'Invalid default GST rate',
+          )
 
         if (
           raw.backupHour !== undefined &&
           raw.backupHour !== '' &&
-          !/^(?:\d|1\d|2[0-3])$/.test(raw.backupHour)
+          !/^(?:\d|1\d|2[0-3])$/.test(
+            raw.backupHour,
+          )
         )
-          throw new Error('Backup hour must be 0–23 IST')
+          throw new Error(
+            'Backup hour must be 0–23 IST',
+          )
 
         await env.DB.batch([
           ...values.map(([key, value]) =>
@@ -666,14 +950,15 @@ export default {
         return json({ ok: true })
       }
 
-      // Upload photo to D1 storage
+      // Upload photo to D1 storage.
 
       if (
         path === '/api/photo' &&
         request.method === 'POST'
       ) {
         const type =
-          request.headers.get('Content-Type') ?? ''
+          request.headers.get('Content-Type') ??
+          ''
 
         const bytes = await bytesUpTo(
           request,
@@ -721,26 +1006,29 @@ export default {
         })
       }
 
-      // Retrieve photo from D1 storage
+      // Retrieve photo from D1 storage.
 
       if (
         path.startsWith('/api/photo/') &&
         request.method === 'GET'
       ) {
-        const id = z.string().uuid().parse(
-          path.split('/')[3],
-        )
+        const id = z
+          .string()
+          .uuid()
+          .parse(path.split('/')[3])
 
-        const object = await storage(env.DB).get(
-          'photo/' + id,
-        )
+        const object = await storage(
+          env.DB,
+        ).get('photo/' + id)
 
         return object
           ? new Response(object.body, {
               headers: {
                 ...headers,
+
                 'Content-Type':
-                  object.httpMetadata?.contentType ??
+                  object.httpMetadata
+                    ?.contentType ??
                   'application/octet-stream',
               },
             })
@@ -750,30 +1038,37 @@ export default {
             )
       }
 
-      // Create backup
+      // Create backup.
 
       if (
         path === '/api/backups' &&
         request.method === 'POST'
       )
-        return json(await makeBackup(env), 201)
+        return json(
+          await makeBackup(env),
+          201,
+        )
 
-      // Download backup
+      // Download backup.
 
       if (
         path.startsWith('/api/backups/') &&
         request.method === 'GET'
       ) {
-        const id = z.string().uuid().parse(
-          path.split('/')[3],
-        )
+        const id = z
+          .string()
+          .uuid()
+          .parse(path.split('/')[3])
 
         return new Response(
           await backupFile(env, id),
           {
             headers: {
               ...headers,
-              'Content-Type': 'application/json',
+
+              'Content-Type':
+                'application/json',
+
               'Content-Disposition':
                 'attachment; filename="soni-' +
                 id +
@@ -783,7 +1078,7 @@ export default {
         )
       }
 
-      // Restore backup
+      // Restore backup.
 
       if (
         path === '/api/restore' &&
@@ -799,7 +1094,7 @@ export default {
         return json(await restore(env, id))
       }
 
-      // Reset demo data
+      // Reset existing demo data.
 
       if (
         path === '/api/demo-reset' &&
@@ -810,20 +1105,21 @@ export default {
           confirm: z.literal('RESET DEMO'),
         }).parse(await readBody(request))
 
-        return json(await restore(env, 'demo'))
+        return json(
+          await restore(env, 'demo'),
+        )
       }
 
       return json(
         { error: 'Resource unavailable' },
         404,
       )
-
     } catch (error) {
       return fail(error)
     }
   },
 
-  // Scheduled automatic backup
+  // Scheduled automatic backup.
 
   async scheduled(
     event: ScheduledController,
