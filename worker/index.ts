@@ -535,7 +535,101 @@ export default {
         )
       }
 
+      
+      // Paginated GST reports.
+
+      if (
+        path === '/api/gst-report' &&
+        request.method === 'GET'
+      ) {
+        const from = z.iso
+          .date()
+          .parse(
+            url.searchParams.get('from') ||
+              DAY().replace(
+                /-\d\d-\d\d$/,
+                '-01-01',
+              ),
+          )
+
+        const to = z.iso
+          .date()
+          .parse(
+            url.searchParams.get('to') ||
+              DAY(),
+          )
+
+        if (from > to)
+          throw new Error(
+            'Start date must be before end date',
+          )
+
+        const options = z
+          .object({
+            limit: z.coerce
+              .number()
+              .int()
+              .min(1)
+              .max(500),
+
+            offset: z.coerce
+              .number()
+              .int()
+              .min(0)
+              .max(Number.MAX_SAFE_INTEGER),
+
+            type: z
+              .enum(['sale', 'purchase'])
+              .optional(),
+
+            taxMode: z
+              .enum([
+                'GST',
+                'Non-GST',
+                'Historical',
+              ])
+              .optional(),
+
+            search: z
+              .string()
+              .trim()
+              .max(250)
+              .optional(),
+          })
+          .parse({
+            limit:
+              url.searchParams.get('limit') ||
+              '25',
+
+            offset:
+              url.searchParams.get('offset') ||
+              '0',
+
+            type:
+              url.searchParams.get('type') ||
+              undefined,
+
+            taxMode:
+              url.searchParams.get('taxMode') ||
+              undefined,
+
+            search:
+              url.searchParams.get('search') ||
+              undefined,
+          })
+
+        return json(
+          await gstReport(
+            env.DB,
+            from,
+            to,
+            options,
+          ),
+        )
+      }
+
       // Save transaction draft.
+
 
       if (
         path === '/api/drafts' &&
