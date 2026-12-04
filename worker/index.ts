@@ -842,7 +842,14 @@ export default {
           data: string
         }>(
           env.DB,
-          `SELECT t.*,p.name party
+          
+          `SELECT t.*, p.name AS party,
+          p.phone AS party_phone,
+          EXISTS (
+            SELECT 1 FROM transactions r
+            WHERE r.reverses = t.id
+          ) AS is_reversed
+
           FROM transactions t
           LEFT JOIN parties p ON p.id=t.party_id
           WHERE t.id=?`,
