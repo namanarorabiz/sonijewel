@@ -129,30 +129,129 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     throw new Error((data as { error?: string }).error || 'Request failed')
   return data as T
 }
-export function csv(name: string, data: Row[]) {
+export type CsvColumn = {
+  key: string
+  label: string
+  unit?: 'inr' | 'grams' | 'date' | 'text'
+}
+
+export function csv(
+  name: string,
+  data: Row[],
+  columns?: CsvColumn[],
+) {
   if (!data.length) return
-  const keys = Object.keys(data[0])
-  const cell = (v: unknown) => {
-    const value = String(v ?? '')
-    return (
-      '"' +
-      (/^[=+@\t\r]|^-(?!\d+(?:\.\d+)?$)/.test(value)
-        ? "'" + value
-        : value
-      ).replaceAll('"', '""') +
-      '"'
-    )
-  }
-  const body = [
-    keys.map(cell).join(','),
-    ...data.map((row) => keys.map((key) => cell(row[key])).join(',')),
-  ].join('\r\n')
-  const url = URL.createObjectURL(
-    new Blob(['\uFEFF', body], { type: 'text/csv;charset=utf-8' }),
+
+  const keys = Array.from(
+    new Set(
+      data.flatMap((row) => Object.keys(row)),
+    ),
   )
+
+  const fields: CsvColumn[] =
+    columns ?? keys.map((key) => ({
+      key,
+      label: key
+        .replaceAll('_', ' ')
+        .replace(/\b\w/g, (c) =>
+          c.toUpperCase(),
+        ),
+    }))
+
+  const format = (
+    value: unknown,
+    unit?: CsvColumn['unit'],
+  ) => {
+    if (value == null || value === '') {
+      return ''
+    }
+
+    if (
+      unit === 'inr' &&
+      Number.isFinite(Number(value))
+    ) {
+      return (Number(value) / 100)
+        .toFixed(2)
+    }
+
+    if (
+      unit === 'grams' &&
+      Number.isFinite(Number(value))
+    ) {
+      return (Number(value) / 1000)
+        .toFixed(3)
+    }
+
+    if (unit === 'date') {
+      return date(value)
+    }
+
+    return String(value)
+  }
+
+  const cell = (value: unknown) => {
+    let text = String(value ?? '')
+
+    if (
+      /^[\s]*[=+@]/.test(text) ||
+      /^[\s]*-(?!\d+(?:\.\d+)?$)/.test(text) ||
+      /^[\t\r\n]/.test(text)
+    ) {
+      text = "'" + text
+    }
+
+    return '"' +
+      text.replaceAll('"', '""') +
+      '"'
+  }
+
+  const body = [
+    fields
+      .map((field) => cell(field.label))
+      .join(','),
+
+    ...data.map((row) =>
+      fields
+        .map((field) =>
+          cell(
+            format(
+              row[field.key],
+              field.unit,
+            ),
+          ),
+        )
+        .join(','),
+    ),
+  ].join('\r\n')
+
+  const url = URL.createObjectURL(
+    new Blob(
+      ['\uFEFF', body],
+      {
+        type: 'text/csv;charset=utf-8',
+      },
+    ),
+  )
+
   const link = document.createElement('a')
+
   link.href = url
-  link.download = name + '.csv'
+
+  link.download =
+    name.replace(
+      /[^a-zA-Z0-9_-]/g,
+      '-',
+    ) +
+    '-' +
+    day() +
+    '.csv'
+
+  document.body.appendChild(link)
   link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  link.remove()
+
+  setTimeout(
+    () => URL.revokeObjectURL(url),
+    1000,
+  )
 }
