@@ -230,7 +230,18 @@ const reportOptions: Record<string, string[]> = {
     'Inventory valuation',
     'Metal movement',
   ],
-  'GST report': ['GST summary', 'Tax journals'],
+  
+  'GST report': [
+    'GST summary',
+    'Tax classification summary',
+    'GST sales register',
+    'GST purchase register',
+    'Non-GST sales register',
+    'Non-GST purchase register',
+    'Historical tax records',
+    'Tax journals',
+  ],
+
   'Karigar report': ['Karigar outstanding', 'Manufacturing jobs'],
   'Financial reports': [
     'Trial balance',
@@ -580,17 +591,156 @@ export default function Pages({
         rows = data.metalbook
         columns = metalCols
         break
-      case 'GST summary':
+      
+      case 'GST summary': {
+        const output = -data.accounts
+          .filter((r) =>
+            ['cgst', 'sgst', 'igst']
+              .includes(str(r.code)),
+          )
+          .reduce(
+            (sum, r) => sum + num(r.amount),
+            0,
+          )
+
+        const input = num(
+          data.accounts.find(
+            (r) => r.code === 'gstinput',
+          )?.amount,
+        )
+
         rows = data.accounts
           .filter((r) =>
-            ['cgst', 'sgst', 'igst', 'gstinput'].includes(str(r.code)),
+            ['cgst', 'sgst', 'igst', 'gstinput']
+              .includes(str(r.code)),
           )
           .map((r) => ({
             ...r,
-            shown: r.code === 'gstinput' ? r.amount : -num(r.amount),
+            shown:
+              r.code === 'gstinput'
+                ? r.amount
+                : -num(r.amount),
           }))
-        columns = [['Tax account', 'label'], money('Period tax', 'shown')]
+
+        rows.push(
+          {
+            label: 'Total output GST',
+            shown: output,
+          },
+          {
+            label: 'Output less recorded ITC',
+            shown: output - input,
+          },
+        )
+
+        columns = [
+          ['Tax account', 'label'],
+          money('Period tax', 'shown'),
+        ]
+
+        caption =
+          'Accounting GST position for the selected period'
+
         break
+      }
+
+      case 'Tax classification summary':
+        rows = data.taxReport?.totals || []
+
+        columns = [
+          ['Transaction', 'type', title],
+          ['Tax treatment', 'tax_mode'],
+          ['Entries', 'entry_count'],
+          ['Net entries', 'net_count'],
+          money('Value before tax', 'taxable'),
+          money('CGST', 'cgst'),
+          money('SGST', 'sgst'),
+          money('IGST', 'igst'),
+          money('Total tax', 'total_tax'),
+          money('Recorded ITC', 'input_tax'),
+          money('Total billed', 'amount'),
+          ['Incomplete records', 'incomplete'],
+        ]
+
+        caption =
+          'Net period totals, including reversals'
+
+        break
+
+      case 'GST sales register':
+      case 'GST purchase register':
+      case 'Non-GST sales register':
+      case 'Non-GST purchase register':
+      case 'Historical tax records': {
+        const historical =
+          report === 'Historical tax records'
+
+        const transactionType =
+          report.includes('purchase')
+            ? 'purchase'
+            : 'sale'
+
+        const treatment =
+          report.startsWith('Non-GST')
+            ? 'Non-GST'
+            : 'GST'
+
+        rows = (data.taxReport?.rows || [])
+          .filter((r) =>
+            historical
+              ? r.tax_mode === 'Historical'
+              : r.type === transactionType &&
+                r.tax_mode === treatment,
+          )
+
+        const taxMoney = (
+          label: string,
+          key: string,
+        ): Column => [
+          label,
+          key,
+          (v) =>
+            v == null
+              ? '—'
+              : INR(v, true),
+        ]
+
+        columns = [
+          formattedDate('Date', 'date'),
+          ['Reference', 'reference'],
+          ['Party', 'party'],
+          ['Transaction', 'type', title],
+          ['Tax treatment', 'tax_mode'],
+          [
+            'GST rate',
+            'gst_rate_bps',
+            (v) =>
+              v == null
+                ? '—'
+                : num(v) / 100 + '%',
+          ],
+          ['Place of supply', 'supply'],
+          ['Supplier state', 'supplier_state'],
+          ['Supplier invoice', 'supplier_invoice'],
+          taxMoney('Value before tax', 'taxable'),
+          taxMoney('CGST', 'cgst'),
+          taxMoney('SGST', 'sgst'),
+          taxMoney('IGST', 'igst'),
+          taxMoney('Total tax', 'total_tax'),
+          taxMoney('Recorded ITC', 'input_tax'),
+          money('Invoice amount', 'amount'),
+          ['Tax reason', 'tax_reason'],
+          status,
+        ]
+
+        action = (r) => detail(str(r.id))
+
+        caption =
+          'Tax records with original classification and reversals'
+
+        break
+      }
+
       case 'Tax journals':
         rows = data.books.filter((r) =>
           ['cgst', 'sgst', 'igst', 'gstinput'].includes(str(r.account)),
@@ -857,7 +1007,118 @@ export default function Pages({
         }
       >
         {mainAction}
+      
       </PageTitle>
+
+      {page === 'GST report' && (
+        <>
+          <GridStats
+            items={[
+              [
+                'Output GST',
+                INR(
+                  -data.accounts
+                    .filter((r) =>
+                      ['cgst', 'sgst', 'igst']
+                        .includes(str(r.code)),
+                    )
+                    .reduce(
+                      (sum, r) =>
+                        sum + num(r.amount),
+                      0,
+                    ),
+                  true,
+                ),
+              ],
+              [
+                'Recorded input tax credit',
+                INR(
+                  data.accounts.find(
+                    (r) => r.code === 'gstinput',
+                  )?.amount,
+                  true,
+                ),
+              ],
+              [
+                'GST sales before tax',
+                INR(
+                  data.taxReport?.totals.find(
+                    (r) =>
+                      r.type === 'sale' &&
+                      r.tax_mode === 'GST',
+                  )?.taxable,
+                  true,
+                ),
+              ],
+              [
+                'GST purchases before tax',
+                INR(
+                  data.taxReport?.totals.find(
+                    (r) =>
+                      r.type === 'purchase' &&
+                      r.tax_mode === 'GST',
+                  )?.taxable,
+                  true,
+                ),
+              ],
+              [
+                'Non-GST sales',
+                INR(
+                  data.taxReport?.totals.find(
+                    (r) =>
+                      r.type === 'sale' &&
+                      r.tax_mode === 'Non-GST',
+                  )?.amount,
+                  true,
+                ),
+              ],
+              [
+                'Non-GST purchases',
+                INR(
+                  data.taxReport?.totals.find(
+                    (r) =>
+                      r.type === 'purchase' &&
+                      r.tax_mode === 'Non-GST',
+                  )?.amount,
+                  true,
+                ),
+              ],
+            ]}
+          />
+
+          {!data.taxReport && (
+            <p className="form-error">
+              Detailed GST report is unavailable.
+              Refresh after the backend update.
+              Classification totals are not verified.
+            </p>
+          )}
+
+          {data.taxReport?.truncated && (
+            <p>
+              The selected period contains{' '}
+              {data.taxReport.totalCount} tax records.
+              Summary totals include all matching
+              records. Detailed registers and their
+              CSV exports currently include only
+              the latest 500 tax records.
+              Narrow the date range until full
+              pagination is available.
+            </p>
+          )}
+
+          {data.taxReport?.totals.some(
+            (r) => num(r.incomplete) > 0,
+          ) && (
+            <p>
+              Some historical records have incomplete
+              tax details. Historical tax totals may
+              be incomplete.
+            </p>
+          )}
+        </>
+      )}
+
       {page === 'Daily summary' && (
         <GridStats
           items={[
