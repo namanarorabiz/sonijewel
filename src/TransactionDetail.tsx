@@ -686,6 +686,244 @@ function PurchaseVoucher({
 }
 
 
+function MoneyVoucher({
+  record,
+  demo,
+  compact,
+}: {
+  record: Transaction
+  demo: boolean
+  compact: boolean
+}) {
+  const d = record.data
+
+  const receipt =
+    record.type === 'receipt'
+
+  const config =
+    (d.config ?? {}) as Row
+
+  const party =
+    (d.partyDetails ?? {}) as Row
+
+  const methods: Record<string, string> = {
+    cash: 'Cash',
+    bank: 'Bank transfer',
+    upi: 'UPI',
+    card: 'Card',
+  }
+
+  const method =
+    methods[record.method] ||
+    title(record.method)
+
+  const journal =
+    (d.journal ?? []) as Row[]
+
+  const account = receipt ? 'ar' : 'ap'
+
+  const settlement = journal.length
+    ? Math.abs(
+        journal
+          .filter(
+            (r) => r.account === account,
+          )
+          .reduce(
+            (sum, r) =>
+              sum + num(r.amount),
+            0,
+          ),
+      )
+    : undefined
+
+  return (
+    <article
+      className={
+        'invoice ' +
+        (compact ? 'compact' : '')
+      }
+    >
+      <header className="invoice-header">
+        <div>
+          {config.logo ? (
+            <img
+              className="invoice-logo"
+              src={str(config.logo)}
+              alt={str(config.name)}
+            />
+          ) : (
+            <Brand />
+          )}
+
+          <strong>{config.name}</strong>
+
+          <p>
+            {config.address}
+
+            {config.phone && (
+              <>
+                <br />
+                {config.phone}
+              </>
+            )}
+
+            {config.gstin && (
+              <>
+                <br />
+                GSTIN {config.gstin}
+              </>
+            )}
+          </p>
+        </div>
+
+        <div>
+          <h2>
+            {receipt
+              ? 'Receipt Voucher'
+              : 'Payment Voucher'}
+          </h2>
+
+          <strong>
+            {record.reference}
+          </strong>
+
+          <p>{date(record.date)}</p>
+
+          {demo && (
+            <small>
+              Fictional demonstration voucher
+            </small>
+          )}
+        </div>
+      </header>
+
+      <div className="invoice-customer">
+        <small>
+          {receipt
+            ? 'RECEIVED FROM'
+            : 'PAID TO'}
+        </small>
+
+        <strong>
+          {party.name ||
+            record.party ||
+            'General account'}
+        </strong>
+
+        <span>{party.address}</span>
+
+        {party.gstin && (
+          <span>
+            GSTIN {party.gstin}
+          </span>
+        )}
+      </div>
+
+      <Table
+        rows={[
+          {
+            label: 'Transaction reference',
+            value: record.reference,
+          },
+          {
+            label: 'Payment method',
+            value: method || '—',
+          },
+          {
+            label: 'Particulars',
+            value: record.description,
+          },
+          {
+            label: receipt
+              ? 'Receivable settled'
+              : 'Payable settled',
+
+            value:
+              settlement == null
+                ? '—'
+                : INR(settlement, true),
+          },
+        ]}
+        columns={[
+          ['Particulars', 'label'],
+          ['Details', 'value'],
+        ]}
+      />
+
+      <div className="invoice-totals">
+        <div
+          style={{
+            borderTop:
+              '1px solid var(--border)',
+            paddingTop: 8,
+            fontSize: '1rem',
+          }}
+        >
+          <span>
+            {receipt
+              ? 'Amount received'
+              : 'Amount paid'}
+          </span>
+
+          <strong>
+            {INR(record.amount, true)}
+          </strong>
+        </div>
+      </div>
+
+      {record.amount >= 0 && (
+        <p className="invoice-words">
+          Amount in words ·{' '}
+
+          {title(
+            words(
+              Math.floor(
+                record.amount / 100,
+              ),
+            ),
+          )}{' '}
+
+          rupees
+
+          {record.amount % 100
+            ? ' and ' +
+              words(record.amount % 100) +
+              ' paise'
+            : ''}{' '}
+
+          only
+        </p>
+      )}
+
+      {Boolean(d.notes) && (
+        <p>
+          Notes: {str(d.notes)}
+        </p>
+      )}
+
+      <p>
+        <small>
+          This voucher records the monetary
+          settlement posted on the stated
+          date. It is not a tax invoice or
+          independent bank confirmation.
+        </small>
+      </p>
+
+      <footer className="invoice-footer">
+        <span>
+          Prepared by accounts
+        </span>
+
+        <strong>
+          Authorised signature
+        </strong>
+      </footer>
+    </article>
+  )
+}
+
+
 export default function TransactionDetail({
   record,
   demo,
@@ -752,7 +990,17 @@ export default function TransactionDetail({
           demo={demo}
           compact={compact}
         />
+      
+      ) : ['receipt', 'payment'].includes(
+        record.type,
+      ) ? (
+        <MoneyVoucher
+          record={record}
+          demo={demo}
+          compact={compact}
+        />
       ) : (
+
 
         <div className="transaction-info">
           <div>
@@ -841,7 +1089,12 @@ export default function TransactionDetail({
             <Download size={15} /> Journal CSV
           </button>
         )}
-                {['sale', 'purchase'].includes(record.type) && (
+                        {[
+          'sale',
+          'purchase',
+          'receipt',
+          'payment',
+        ].includes(record.type) && (
           <>
             <Select
               aria-label="Print format"
