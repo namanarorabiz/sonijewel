@@ -4,7 +4,7 @@ import {
   login,
   logout,
   session,
-  setupRequired,
+  setupAvailable,
   setupOwner,
   recoveryConfigured,
   setRecoveryKey,
