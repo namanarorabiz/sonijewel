@@ -480,7 +480,17 @@ export async function post(db: D1Database, payload: unknown) {
     const baseCost =
       type === 'stock'
         ? value('cost')
-        : convert(fine) +
+        
+        : convert(
+            type === 'purchase'
+              ? (
+                  weight('gross') -
+                  weight('stone') -
+                  weight('deductions')
+                ) * quantity
+              : fine,
+          ) +
+
           value('making') +
           value('stoneValue') +
           value('charges') -
@@ -788,6 +798,13 @@ export async function post(db: D1Database, payload: unknown) {
 
       ...(type === 'purchase'
         ? {
+                      pricingBasis: 'net',
+            net:
+              (
+                weight('gross') -
+                weight('stone') -
+                weight('deductions')
+              ) * quantity,
             taxMode,
             taxReason,
             gstRateBps,
@@ -835,9 +852,17 @@ export async function post(db: D1Database, payload: unknown) {
       .parse(text('makingMode', 'fixed'))
     const items = rows.map((item) => {
       const itemRate = item.metal === 'Silver' ? silverRate : rate
+      
       const metalValue = itemRate
-        ? proportion(item.fine, itemRate, 1000)
+        ? proportion(
+            item.gross -
+              item.stone -
+              item.deductions,
+            itemRate,
+            1000,
+          )
         : item.price
+
       const labour =
         basis === 'gram'
           ? proportion(item.gross - item.stone - item.deductions, making, 1000)
@@ -981,6 +1006,7 @@ amount = taxable + taxes.total
     saved = {
   ...saved,
   items,
+        pricingBasis: 'net',
   taxable,
   taxes,
   taxMode,
