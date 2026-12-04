@@ -1916,17 +1916,21 @@ function App() {
               notify('Draft saved')
               void refresh()
             }}
+            
             posted={(id) => {
-              const sale =
-                entry.kind === 'sale'
+              const showDocument =
+                ['sale', 'purchase'].includes(
+                  entry.kind,
+                )
 
               setEntry(undefined)
               notify('Entry posted')
               void refresh()
 
-              if (sale)
+              if (showDocument)
                 void detail(id)
             }}
+
           />
         </Suspense>
       )}
