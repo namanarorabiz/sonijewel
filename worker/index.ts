@@ -224,6 +224,7 @@ export default {
           local: env.LOCAL_DEMO === 'true',
         })
 
+      
       // Check owner setup status.
 
       if (
@@ -231,9 +232,8 @@ export default {
         request.method === 'GET'
       ) {
         return json({
-          required:
-            env.DEMO === 'true' &&
-            (await setupRequired(env)),
+          required: await setupAvailable(env),
+          requiresCode: env.DEMO !== 'true',
         })
       }
 
@@ -243,20 +243,11 @@ export default {
         path === '/api/setup' &&
         request.method === 'POST'
       ) {
-        if (env.DEMO !== 'true') {
-          return json(
-            {
-              error:
-                'Open account setup is disabled in production.',
-            },
-            403,
-          )
-        }
-
         const {
           username,
           password,
           confirmPassword,
+          setupKey,
         } = z
           .object({
             username: z
@@ -274,6 +265,12 @@ export default {
               .string()
               .min(8)
               .max(128),
+
+            setupKey: z
+              .string()
+              .trim()
+              .max(128)
+              .optional(),
           })
           .parse(await readBody(request))
 
@@ -288,6 +285,7 @@ export default {
           env,
           username,
           password,
+          setupKey,
         )
 
         return json(
@@ -299,6 +297,7 @@ export default {
           { 'Set-Cookie': cookie },
         )
       }
+
 
       // Owner login.
 
