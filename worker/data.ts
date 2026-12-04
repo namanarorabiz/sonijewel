@@ -158,11 +158,20 @@ export async function partyLedger(db: D1Database, from: string, to: string) {
   )
 }
 
+
 export async function gstReport(
   db: D1Database,
   from: string,
   to: string,
+  options: {
+    limit?: number
+    offset?: number
+    type?: 'sale' | 'purchase'
+    taxMode?: 'GST' | 'Non-GST' | 'Historical'
+    search?: string
+  } = { limit: 500 },
 ) {
+
   const source = `
     WITH tax_source AS (
       SELECT
@@ -300,18 +309,76 @@ export async function gstReport(
     )
   `
 
+  
+  const conditions: string[] = []
+  const params: string[] = []
+
+  if (options.type) {
+    conditions.push('type = ?')
+    params.push(options.type)
+  }
+
+  if (options.taxMode) {
+    conditions.push('tax_mode = ?')
+    params.push(options.taxMode)
+  }
+
+  const search = options.search?.trim().toLowerCase()
+
+  if (search) {
+    conditions.push(`
+      instr(
+        lower(
+          COALESCE(reference, '') || ' ' ||
+          COALESCE(party, '') || ' ' ||
+          COALESCE(description, '') || ' ' ||
+          COALESCE(supplier_invoice, '') || ' ' ||
+          COALESCE(tax_mode, '') || ' ' ||
+          COALESCE(tax_reason, '') || ' ' ||
+          COALESCE(date, '') || ' ' ||
+          COALESCE(status, '')
+        ),
+        ?
+      ) > 0
+    `)
+
+    params.push(search)
+  }
+
+  const where = conditions.length
+    ? 'WHERE ' + conditions.join(' AND ')
+    : ''
+
+  const limit = Math.min(
+    500,
+    Math.max(
+      1,
+      Math.trunc(options.limit ?? 25),
+    ),
+  )
+
+  const offset = Math.max(
+    0,
+    Math.trunc(options.offset ?? 0),
+  )
+
   const [rows, totals] = await Promise.all([
     all(
       db,
       source + `
         SELECT *
         FROM tax_rows
+        ${where}
         ORDER BY date DESC, seq DESC
-        LIMIT 500
+        LIMIT ? OFFSET ?
       `,
       from,
       to,
+      ...params,
+      limit,
+      offset,
     ),
+
 
     all<{
       type: string
@@ -385,7 +452,9 @@ export async function gstReport(
             END
           ) AS incomplete
 
-        FROM tax_rows
+                FROM tax_rows
+
+        ${where}
 
         GROUP BY type, tax_mode
 
@@ -393,6 +462,7 @@ export async function gstReport(
       `,
       from,
       to,
+      ...params,
     ),
   ])
 
@@ -407,6 +477,9 @@ export async function gstReport(
     rows,
     totals,
     totalCount,
+        limit,
+    offset,
+    hasMore: offset + rows.length < totalCount,
     truncated: totalCount > rows.length,
   }
 }
