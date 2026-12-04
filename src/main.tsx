@@ -607,10 +607,23 @@ function Login({
                   disabled={busy}
                 />
 
+                
+                {requiresCode && (
+                  <PasswordInput
+                    name="setupKey"
+                    label="One-time setup code"
+                    placeholder="Enter activation code"
+                    autoComplete="off"
+                    minimum={8}
+                    disabled={busy}
+                  />
+                )}
+
                 <p className="login-note">
                   Account creation is available
                   only during initial setup.
                 </p>
+
               </>
             ) : (
               <button
