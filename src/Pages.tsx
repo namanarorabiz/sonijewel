@@ -297,7 +297,8 @@ export default function Pages({
     [filterStatus, setFilterStatus] = useState(''),
     [sort, setSort] = useState('Newest'),
     [pageNo, setPageNo] = useState(0)
-  
+    const [exportBusy, setExportBusy] =
+    useState(false)
   const [report, setReport] = useState(
     reportOptions[page]?.[0] || '',
   )
