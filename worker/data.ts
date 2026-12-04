@@ -584,3 +584,484 @@ export async function snapshot(
     taxReport: await gstReport(db, from, to),
   }
 }
+
+export const registerKinds = [
+  'history',
+  'daily',
+  'sales',
+  'purchases',
+  'receipts',
+  'payments',
+  'exchange',
+  'expenses',
+  'cash',
+  'bank',
+  'tax',
+  'metal',
+  'audit',
+  'daily-sales',
+  'monthly-sales',
+] as const
+
+export type RegisterKind =
+  (typeof registerKinds)[number]
+
+export async function accountingRegister(
+  db: D1Database,
+  from: string,
+  to: string,
+  options: {
+    kind: RegisterKind
+    limit?: number
+    offset?: number
+    search?: string
+    type?: string
+  },
+) {
+  const kind = options.kind
+
+  const limit = Math.min(
+    500,
+    Math.max(
+      1,
+      Math.trunc(options.limit ?? 25),
+    ),
+  )
+
+  const offset = Math.max(
+    0,
+    Math.trunc(options.offset ?? 0),
+  )
+
+  let source = ''
+  let order = ''
+  let searchKeys: string[] = []
+
+  const args: (string | number)[] = []
+
+  if (
+    kind === 'cash' ||
+    kind === 'bank' ||
+    kind === 'tax'
+  ) {
+    const accounts =
+      kind === 'cash'
+        ? ['cash']
+        : kind === 'bank'
+          ? ['bank', 'upi', 'card']
+          : [
+              'cgst',
+              'sgst',
+              'igst',
+              'gstinput',
+            ]
+
+    source = `
+      WITH journals AS (
+        SELECT
+          t.id,
+          t.date,
+          t.reference,
+          t.description,
+          t.rowid AS seq,
+          j.account,
+          SUM(j.amount) AS amount
+
+        FROM journal_lines j
+
+        JOIN transactions t
+          ON t.id = j.transaction_id
+
+        WHERE t.date <= ?
+
+        AND j.account IN (
+          ${accounts.map(() => '?').join(',')}
+        )
+
+        GROUP BY t.id, j.account
+      ),
+
+      running AS (
+        SELECT *,
+          SUM(amount) OVER (
+            PARTITION BY account
+            ORDER BY date, seq
+          ) AS balance
+
+        FROM journals
+      )
+
+      SELECT *
+      FROM running
+      WHERE date >= ?
+    `
+
+    args.push(
+      to,
+      ...accounts,
+      from,
+    )
+
+    order =
+      'date DESC, seq DESC, account ASC'
+
+    searchKeys = [
+      'reference',
+      'description',
+      'account',
+      'date',
+      'amount',
+      'balance',
+    ]
+
+  } else if (kind === 'metal') {
+    source = `
+      SELECT
+        t.id,
+        t.date,
+        t.reference,
+        t.description,
+        m.id AS seq,
+        m.metal,
+        m.account,
+        p.name AS party,
+        m.fine
+
+      FROM metal_lines m
+
+      JOIN transactions t
+        ON t.id = m.transaction_id
+
+      LEFT JOIN parties p
+        ON p.id = m.party_id
+
+      WHERE t.date BETWEEN ? AND ?
+    `
+
+    args.push(from, to)
+
+    order = 'date DESC, seq DESC'
+
+    searchKeys = [
+      'reference',
+      'description',
+      'metal',
+      'account',
+      'party',
+      'date',
+      'fine',
+    ]
+
+  } else if (kind === 'audit') {
+    source = `
+      SELECT *
+      FROM audit
+      WHERE substr(created_at, 1, 10)
+        BETWEEN ? AND ?
+    `
+
+    args.push(from, to)
+
+    order = 'id DESC'
+
+    searchKeys = [
+      'action',
+      'entity',
+      'created_at',
+    ]
+
+  } else if (
+    kind === 'daily-sales' ||
+    kind === 'monthly-sales'
+  ) {
+    const length =
+      kind === 'daily-sales' ? 10 : 7
+
+    source = `
+      SELECT
+        substr(t.date, 1, ${length})
+          AS period,
+
+        SUM(
+          CASE
+            WHEN t.reverses IS NOT NULL
+              THEN -1
+            ELSE 1
+          END
+        ) AS count,
+
+        SUM(t.amount) AS amount
+
+      FROM transactions t
+
+      LEFT JOIN transactions original
+        ON original.id = t.reverses
+
+      WHERE t.date BETWEEN ? AND ?
+
+      AND COALESCE(
+        original.type, t.type
+      ) = 'sale'
+
+      GROUP BY
+        substr(t.date, 1, ${length})
+    `
+
+    args.push(from, to)
+
+    order = 'period DESC'
+
+    searchKeys = [
+      'period',
+      'count',
+      'amount',
+    ]
+
+  } else {
+    source = `
+      SELECT
+        t.id,
+        t.reference,
+        t.type,
+        t.date,
+        t.party_id,
+        t.description,
+        t.amount,
+        t.method,
+        t.reverses,
+        t.posted_at,
+        p.name AS party,
+
+        CASE
+          WHEN t.reverses IS NOT NULL
+            THEN 'Reversal'
+
+          WHEN EXISTS(
+            SELECT 1
+            FROM transactions r
+            WHERE r.reverses = t.id
+          )
+            THEN 'Reversed'
+
+          ELSE 'Posted'
+        END AS status,
+
+        COALESCE(
+          json_extract(t.data, '$.fine'),
+          json_extract(t.data, '$.metalDue'),
+          0
+        ) AS fine,
+
+        COALESCE(
+          json_extract(t.data, '$.credit'),
+          0
+        ) AS credit,
+
+        EXISTS(
+          SELECT 1
+          FROM transactions s
+          WHERE s.type = 'sale'
+
+          AND json_extract(
+            s.data, '$.exchange'
+          ) = t.id
+
+          AND NOT EXISTS(
+            SELECT 1
+            FROM transactions r
+            WHERE r.reverses = s.id
+          )
+        ) AS applied,
+
+        t.rowid AS seq,
+
+        0 AS draft_first,
+
+        '' AS draft_updated
+
+      FROM transactions t
+
+      LEFT JOIN parties p
+        ON p.id = t.party_id
+
+      LEFT JOIN transactions original
+        ON original.id = t.reverses
+
+      WHERE t.date BETWEEN ? AND ?
+    `
+
+    args.push(from, to)
+
+    const transactionTypes:
+      Partial<Record<RegisterKind, string>> = {
+        sales: 'sale',
+        purchases: 'purchase',
+        receipts: 'receipt',
+        payments: 'payment',
+        exchange: 'exchange',
+        expenses: 'expense',
+      }
+
+    const transactionType =
+      transactionTypes[kind]
+
+    if (transactionType) {
+      source += `
+        AND COALESCE(
+          original.type, t.type
+        ) = ?
+      `
+
+      args.push(transactionType)
+    }
+
+    if (kind === 'daily') {
+      source += ' AND t.date = ?'
+      args.push(DAY())
+    }
+
+    if (kind === 'history') {
+      source += `
+        UNION ALL
+
+        SELECT
+          d.id,
+          'Draft' AS reference,
+          d.type,
+          d.date,
+          d.party_id,
+          'Work in progress'
+            AS description,
+          NULL AS amount,
+          NULL AS method,
+          NULL AS reverses,
+          NULL AS posted_at,
+          p.name AS party,
+          'Draft' AS status,
+          0 AS fine,
+          0 AS credit,
+          0 AS applied,
+          d.rowid AS seq,
+          1 AS draft_first,
+          d.updated_at AS draft_updated
+
+        FROM drafts d
+
+        LEFT JOIN parties p
+          ON p.id = d.party_id
+
+        WHERE d.date BETWEEN ? AND ?
+
+        AND NOT EXISTS(
+          SELECT 1
+          FROM transactions t
+          WHERE t.id = d.id
+        )
+      `
+
+      args.push(from, to)
+    }
+
+    order = `
+      draft_first DESC,
+      draft_updated DESC,
+      date DESC,
+      seq DESC
+    `
+
+    searchKeys = [
+      'reference',
+      'type',
+      'party',
+      'description',
+      'status',
+      'method',
+      'date',
+      'amount',
+    ]
+  }
+
+  const conditions: string[] = []
+
+  const search =
+    options.search?.trim().toLowerCase()
+
+  if (search) {
+    const searchable = searchKeys
+      .map(
+        (key) =>
+          `COALESCE(
+            CAST(${key} AS TEXT), ''
+          )`,
+      )
+      .join(" || ' ' || ")
+
+    conditions.push(`
+      instr(
+        lower(${searchable}),
+        ?
+      ) > 0
+    `)
+
+    args.push(search)
+  }
+
+  if (
+    kind === 'history' &&
+    options.type
+  ) {
+    conditions.push('type = ?')
+    args.push(options.type)
+  }
+
+  const where = conditions.length
+    ? 'WHERE ' +
+      conditions.join(' AND ')
+    : ''
+
+  const query = `
+    SELECT *
+    FROM (${source}) AS register_rows
+    ${where}
+  `
+
+  const [rows, count] =
+    await Promise.all([
+      all(
+        db,
+        query + `
+          ORDER BY ${order}
+          LIMIT ? OFFSET ?
+        `,
+        ...args,
+        limit,
+        offset,
+      ),
+
+      all<{ total: number }>(
+        db,
+        `
+          SELECT COUNT(*) AS total
+          FROM (${query}) AS counted_rows
+        `,
+        ...args,
+      ),
+    ])
+
+  const totalCount =
+    count[0]?.total ?? 0
+
+  return {
+    kind,
+    from,
+    to,
+    rows,
+    totalCount,
+    limit,
+    offset,
+
+    hasMore:
+      offset + rows.length < totalCount,
+  }
+}
+
