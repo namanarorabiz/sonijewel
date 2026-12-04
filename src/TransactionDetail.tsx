@@ -401,6 +401,291 @@ function Invoice({
   )
 }
 
+function PurchaseVoucher({
+  record,
+  demo,
+  compact,
+}: {
+  record: Transaction
+  demo: boolean
+  compact: boolean
+}) {
+  const d = record.data
+
+  const config =
+    (d.config ?? {}) as Row
+
+  const supplier =
+    (d.supplier ?? {}) as Row
+
+  const request =
+    (d.request ?? {}) as Row
+
+  const taxes =
+    (d.taxes ?? {}) as Row
+
+  const journal =
+    (d.journal ?? []) as Row[]
+
+  const taxMode = str(d.taxMode)
+
+  const taxLabel =
+    taxMode === 'gst'
+      ? 'GST purchase'
+      : taxMode === 'non-gst'
+        ? 'Non-GST purchase'
+        : 'Historical purchase'
+
+  const payable = journal.length
+    ? -journal
+        .filter((r) => r.account === 'ap')
+        .reduce(
+          (sum, r) => sum + num(r.amount),
+          0,
+        )
+    : undefined
+
+  const moneyText = (value: unknown) =>
+    value == null
+      ? '—'
+      : INR(value, true)
+
+  const totals: [string, unknown][] = [
+    ['Value before tax', d.taxable],
+
+    ...(taxMode === 'gst'
+      ? [
+          ['CGST', taxes.cgst],
+          ['SGST', taxes.sgst],
+          ['IGST', taxes.igst],
+        ] as [string, unknown][]
+      : []),
+
+    ['Total tax recorded', taxes.total ?? d.tax],
+    ['Invoice total', record.amount],
+    ['Amount paid', d.paid],
+    ['Metal settlement value', d.agreedValue],
+    ['Payable at posting', payable],
+    ['Recorded ITC', d.inputTax],
+    ['Inventory acquisition cost', d.cost],
+  ]
+
+  return (
+    <article
+      className={
+        'invoice ' +
+        (compact ? 'compact' : '')
+      }
+    >
+      <header className="invoice-header">
+        <div>
+          {config.logo ? (
+            <img
+              className="invoice-logo"
+              src={str(config.logo)}
+              alt={str(config.name)}
+            />
+          ) : (
+            <Brand />
+          )}
+
+          <strong>{config.name}</strong>
+
+          <p>
+            {config.address}
+            <br />
+
+            {config.phone}
+
+            {config.gstin && (
+              <>
+                <br />
+                GSTIN {config.gstin}
+              </>
+            )}
+          </p>
+        </div>
+
+        <div>
+          <h2>Purchase Voucher</h2>
+
+          <strong>{record.reference}</strong>
+
+          <p>
+            {date(record.date)}
+            <br />
+            {taxLabel}
+          </p>
+
+          {demo && (
+            <small>
+              Fictional demonstration voucher
+            </small>
+          )}
+        </div>
+      </header>
+
+      <div className="invoice-customer">
+        <small>SUPPLIER</small>
+
+        <strong>
+          {supplier.name ||
+            record.party ||
+            'Supplier'}
+        </strong>
+
+        <span>{supplier.address}</span>
+
+        {supplier.gstin && (
+          <span>
+            GSTIN {supplier.gstin}
+          </span>
+        )}
+
+        <span>
+          Supplier invoice:{' '}
+          {str(d.invoice ?? request.invoice) ||
+            '—'}
+        </span>
+      </div>
+
+      <p>
+        <strong>{record.description}</strong>
+      </p>
+
+      <Table
+        rows={[
+          {
+            metal: str(d.metal),
+            purity: num(d.purity),
+            mode: str(d.mode),
+            fine: num(d.fine),
+            rate: num(d.rate),
+            quantity: num(d.quantity ?? 1),
+          },
+        ]}
+        columns={[
+          ['Metal', 'metal'],
+          [
+            'Purity',
+            'purity',
+            (v) => str(v) + '‰',
+          ],
+          ['Purchase type', 'mode', title],
+          ['Quantity', 'quantity'],
+          ['Fine weight', 'fine', grams],
+          [
+            'Fine rate',
+            'rate',
+            (v) => INR(v, true) + '/g',
+          ],
+        ]}
+      />
+
+      {taxMode === 'gst' && (
+        <p>
+          GST rate:{' '}
+          {d.gstRateBps == null
+            ? '—'
+            : num(d.gstRateBps) / 100 + '%'}
+          {' · '}
+          Supplier state:{' '}
+          {str(d.supplierState) || '—'}
+          {' · '}
+          Place of supply:{' '}
+          {str(d.supply) || '—'}
+        </p>
+      )}
+
+      {taxMode === 'non-gst' && (
+        <p>
+          Tax treatment: {str(d.taxReason)}
+        </p>
+      )}
+
+      <div className="invoice-totals">
+        {totals.map(([label, value]) => (
+          <div
+            key={label}
+            style={{
+              borderTop:
+                label === 'Invoice total'
+                  ? '1px solid var(--border)'
+                  : 'none',
+              paddingTop:
+                label === 'Invoice total'
+                  ? 5
+                  : 0,
+              fontSize:
+                label === 'Invoice total'
+                  ? '0.95rem'
+                  : 'inherit',
+            }}
+          >
+            <span>{label}</span>
+
+            <strong>
+              {moneyText(value)}
+            </strong>
+          </div>
+        ))}
+
+        {num(d.pendingMetal) > 0 && (
+          <div>
+            <span>Fine metal payable</span>
+
+            <strong>
+              {grams(d.pendingMetal)}{' '}
+              {str(d.metal)}
+            </strong>
+          </div>
+        )}
+      </div>
+
+      {record.amount >= 0 && (
+        <p className="invoice-words">
+          Amount in words ·{' '}
+          {title(
+            words(
+              Math.floor(record.amount / 100),
+            ),
+          )}{' '}
+          rupees
+          {record.amount % 100
+            ? ' and ' +
+              words(record.amount % 100) +
+              ' paise'
+            : ''}{' '}
+          only
+        </p>
+      )}
+
+      {Boolean(d.notes) && (
+        <p>Notes: {str(d.notes)}</p>
+      )}
+
+      <p>
+        <small>
+          Internal purchase record. Not a
+          substitute for the supplier's tax
+          invoice. Amounts represent the
+          original posting, not the current
+          outstanding balance.
+        </small>
+      </p>
+
+      <footer className="invoice-footer">
+        <span>Prepared by accounts</span>
+
+        <strong>
+          Authorised signature
+        </strong>
+      </footer>
+    </article>
+  )
+}
+
+
 export default function TransactionDetail({
   record,
   demo,
@@ -454,9 +739,21 @@ export default function TransactionDetail({
   }
   return (
     <div className="transaction-detail">
+     
       {record.type === 'sale' ? (
-        <Invoice record={record} demo={demo} compact={compact} />
+        <Invoice
+          record={record}
+          demo={demo}
+          compact={compact}
+        />
+      ) : record.type === 'purchase' ? (
+        <PurchaseVoucher
+          record={record}
+          demo={demo}
+          compact={compact}
+        />
       ) : (
+
         <div className="transaction-info">
           <div>
             <small>
@@ -544,7 +841,7 @@ export default function TransactionDetail({
             <Download size={15} /> Journal CSV
           </button>
         )}
-        {record.type === 'sale' && (
+                {['sale', 'purchase'].includes(record.type) && (
           <>
             <Select
               aria-label="Print format"
