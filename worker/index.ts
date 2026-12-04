@@ -19,7 +19,14 @@ import {
   restore,
 } from './backup'
 
-import { snapshot, gstReport } from './data'
+
+import {
+  snapshot,
+  gstReport,
+  accountingRegister,
+  registerKinds,
+} from './data'
+
 
 import {
   all,
@@ -628,7 +635,97 @@ export default {
         )
       }
 
+      
+      // Paginated accounting registers.
+
+      if (
+        path === '/api/accounting-register' &&
+        request.method === 'GET'
+      ) {
+        const from = z.iso
+          .date()
+          .parse(
+            url.searchParams.get('from') ||
+              DAY().replace(
+                /-\d\d-\d\d$/,
+                '-01-01',
+              ),
+          )
+
+        const to = z.iso
+          .date()
+          .parse(
+            url.searchParams.get('to') ||
+              DAY(),
+          )
+
+        if (from > to)
+          throw new Error(
+            'Start date must be before end date',
+          )
+
+        const options = z
+          .object({
+            kind: z.enum(registerKinds),
+
+            limit: z.coerce
+              .number()
+              .int()
+              .min(1)
+              .max(500),
+
+            offset: z.coerce
+              .number()
+              .int()
+              .min(0)
+              .max(Number.MAX_SAFE_INTEGER),
+
+            search: z
+              .string()
+              .trim()
+              .max(250)
+              .optional(),
+
+            type: z
+              .string()
+              .trim()
+              .max(50)
+              .optional(),
+          })
+          .parse({
+            kind:
+              url.searchParams.get('kind') ||
+              'history',
+
+            limit:
+              url.searchParams.get('limit') ||
+              '25',
+
+            offset:
+              url.searchParams.get('offset') ||
+              '0',
+
+            search:
+              url.searchParams.get('search') ||
+              undefined,
+
+            type:
+              url.searchParams.get('type') ||
+              undefined,
+          })
+
+        return json(
+          await accountingRegister(
+            env.DB,
+            from,
+            to,
+            options,
+          ),
+        )
+      }
+
       // Save transaction draft.
+
 
 
       if (
