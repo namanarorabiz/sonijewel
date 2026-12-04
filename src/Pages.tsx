@@ -245,6 +245,8 @@ const reportOptions: Record<string, string[]> = {
   'Karigar report': ['Karigar outstanding', 'Manufacturing jobs'],
   'Financial reports': [
     'Trial balance',
+        'Receipt register',
+    'Payment register',
     'Expense report',
     'Cash book',
     'Bank book',
@@ -906,6 +908,14 @@ export default function Pages({
           money('Closing credit', 'credit'),
         ]
         break
+            case 'Receipt register':
+        txn(['receipt'])
+        break
+
+      case 'Payment register':
+        txn(['payment'])
+        break
+
       case 'Expense report':
         txn(['expense'])
         break
