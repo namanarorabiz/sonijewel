@@ -1095,7 +1095,21 @@ amount = taxable + taxes.total
         sign,
         amount,
       )
+      
       line(account, -sign * amount, party)
+
+      saved = {
+        ...saved,
+        config: await settings(db),
+        partyDetails: {
+          id: who.id,
+          name: who.name,
+          type: who.type,
+          gstin: who.gstin,
+          address: who.address,
+        },
+      }
+
     }
   } else if (type === 'job-issue') {
     const karigar = await mustParty('karigar')
