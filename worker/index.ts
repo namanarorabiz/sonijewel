@@ -856,7 +856,7 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare(
-            'INSERT INTO rates VALUES(?,?,?,?,?,?,?)',
+            'INSERT INTO rates VALUES(?,?,?,?,?,?)',
           ).bind(
             id,
             body.effective_at,
