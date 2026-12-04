@@ -19,7 +19,7 @@ import {
   restore,
 } from './backup'
 
-import { snapshot } from './data'
+import { snapshot, gstReport } from './data'
 
 import {
   all,
