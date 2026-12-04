@@ -264,7 +264,6 @@ async function createSession(
   )
 }
 
-// Check whether the owner account exists.
 
 export async function setupRequired(env: Env) {
   const owner = await env.DB.prepare(
@@ -274,21 +273,32 @@ export async function setupRequired(env: Env) {
   return !owner
 }
 
-// First-time owner account registration.
+export async function setupAvailable(env: Env) {
+  if (!(await setupRequired(env))) {
+    return false
+  }
+
+  if (env.DEMO === 'true') {
+    return true
+  }
+
+  const activation = await env.DB.prepare(
+    `SELECT id FROM owner_setup
+     WHERE id=1 AND expires_at>?`,
+  )
+    .bind(Date.now())
+    .first()
+
+  return Boolean(activation)
+}
 
 export async function setupOwner(
   request: Request,
   env: Env,
   username: string,
   password: string,
-  _setupKey?: string,
+  setupKey?: string,
 ) {
-  if (env.DEMO !== 'true') {
-    throw new Error(
-      'Open account setup is disabled in production.',
-    )
-  }
-
   const { ip, now } =
     await checkRateLimit(request, env)
 
@@ -296,6 +306,37 @@ export async function setupOwner(
     throw new Error(
       'Owner account already exists. Please sign in.',
     )
+  }
+
+  const production = env.DEMO !== 'true'
+
+  let activationCode = ''
+
+  if (production) {
+    const activation = await env.DB.prepare(
+      `SELECT setup_code, expires_at
+       FROM owner_setup WHERE id=1`,
+    ).first<{
+      setup_code: string
+      expires_at: number
+    }>()
+
+    activationCode = String(
+      setupKey ?? '',
+    ).trim()
+
+    if (
+      !activation ||
+      activation.expires_at <= Date.now() ||
+      !safeEqual(
+        activation.setup_code,
+        activationCode,
+      )
+    ) {
+      throw new Error(
+        'Invalid or expired setup code.',
+      )
+    }
   }
 
   if (typeof username !== 'string') {
@@ -314,17 +355,44 @@ export async function setupOwner(
 
   const stored = await createHash(password)
 
-  const result = await env.DB.prepare(
-    `INSERT OR IGNORE INTO users
-    (id,username,password_hash)
-    VALUES(1,?,?)`,
-  )
-    .bind(username, stored)
-    .run()
+  const result = production
+    ? (
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO users
+             (id,username,password_hash)
+             SELECT 1,?,?
+             FROM owner_setup
+             WHERE id=1
+             AND setup_code=?
+             AND expires_at>?`,
+          ).bind(
+            username,
+            stored,
+            activationCode,
+            Date.now(),
+          ),
+
+          env.DB.prepare(
+            `DELETE FROM owner_setup
+             WHERE id=1
+             AND EXISTS (
+               SELECT 1 FROM users WHERE id=1
+             )`,
+          ),
+        ])
+      )[0]
+    : await env.DB.prepare(
+        `INSERT OR IGNORE INTO users
+         (id,username,password_hash)
+         VALUES(1,?,?)`,
+      )
+        .bind(username, stored)
+        .run()
 
   if (result.meta.changes !== 1) {
     throw new Error(
-      'Owner account already exists. Please sign in.',
+      'Setup expired or owner already registered.',
     )
   }
 
@@ -336,6 +404,8 @@ export async function setupOwner(
     stored,
   )
 }
+
+
 
 // Existing owner login.
 
