@@ -123,6 +123,22 @@ export default function EntryForm({
     direction: 'receive',
     destination: 'bank',
     expected: offset(7),
+        ...(
+      kind === 'sale' ||
+      kind === 'purchase'
+        ? {
+            taxMode:
+              kind === 'purchase' &&
+              entry.fields &&
+              !entry.fields.taxMode
+                ? 'legacy'
+                : 'gst',
+            gst: data.settings.gst || '3',
+            itcEligible: 'no',
+          }
+        : {}
+    ),
+
     ...entry.fields,
   }
   const [fields, setFields] = useState<Record<string, string>>(initial)
@@ -178,7 +194,132 @@ export default function EntryForm({
       r.status === 'Posted' &&
       !r.applied,
   )
+  
+  const taxMode = fields.taxMode || ''
+
+  const selectedParty = [
+    ...localParties,
+    ...data.parties,
+  ].find((p) => p.id === party)
+
+  const partyState = str(
+    selectedParty?.gstin,
+  ).slice(0, 2)
+
+  const supply =
+    fields.supply ??
+    (
+      kind === 'purchase'
+        ? data.settings.state
+        : partyState || data.settings.state
+    )
+
+  const supplierState =
+    fields.supplierState ?? partyState
+
+  const legacyPurchase =
+    kind === 'purchase' &&
+    Boolean(
+      entry.fields &&
+      (
+        !entry.fields.taxMode ||
+        entry.fields.taxMode === 'legacy'
+      ),
+    )
+
+  const taxFields: Spec[] = [
+    drop(
+      'taxMode',
+      'Tax treatment',
+      [
+        ['gst', 'GST transaction'],
+        ['non-gst', 'Non-GST (where applicable)'],
+        ...(legacyPurchase
+          ? [
+              [
+                'legacy',
+                'Existing manual input tax',
+              ] as const,
+            ]
+          : []),
+      ],
+      true,
+    ),
+
+    ...(taxMode === 'gst'
+      ? [
+          field(
+            'gst',
+            'GST percentage (%)',
+            'money',
+            true,
+          ),
+
+          ...(kind === 'purchase'
+            ? [
+                field(
+                  'supplierState',
+                  'Supplier state code',
+                  'text',
+                  true,
+                ),
+              ]
+            : []),
+
+          field(
+            'supply',
+            'Place of supply (state code)',
+            'text',
+            true,
+          ),
+
+          ...(kind === 'purchase'
+            ? [
+                drop(
+                  'itcEligible',
+                  'Input tax credit eligibility',
+                  [
+                    ['yes', 'Eligible for ITC'],
+                    ['no', 'Not eligible for ITC'],
+                  ],
+                  true,
+                ),
+              ]
+            : []),
+        ]
+      : taxMode === 'non-gst'
+        ? [
+            field(
+              'taxReason',
+              'Reason for non-GST treatment',
+              'text',
+              true,
+            ),
+
+            ...(kind === 'sale'
+              ? [
+                  field(
+                    'supply',
+                    'Place of supply (state code)',
+                    'text',
+                    true,
+                  ),
+                ]
+              : []),
+          ]
+        : taxMode === 'legacy' &&
+            legacyPurchase
+          ? [
+              amount(
+                'tax',
+                'Existing input tax (₹)',
+              ),
+            ]
+          : []),
+  ]
+
   const spec: Record<string, Spec[]> = {
+
     sale: [
       amount('rate', 'Gold rate (₹ / fine g)'),
       amount('silverRate', 'Silver rate (₹ / fine g)'),
@@ -190,9 +331,8 @@ export default function EntryForm({
       amount('making', 'Making charge / percentage'),
       amount('stoneValue', 'Stone charges (₹)'),
       amount('discount', 'Invoice discount (₹)'),
-      field('supply', 'Place of supply (state code)'),
-      amount('gst', 'GST (%)'),
-      drop(
+      ...taxFields,
+    
         'exchange',
         'Exchange credit',
         credits.map((r) => [
@@ -233,7 +373,7 @@ export default function EntryForm({
       amount('stoneValue', 'Stone charges (₹)'),
       amount('charges', 'Other charges (₹)'),
       amount('discount', 'Discount (₹)'),
-      amount('tax', 'Input tax (₹)'),
+      ...taxFields,
       paid,
       method,
       ...dueFields,
@@ -455,15 +595,35 @@ export default function EntryForm({
       ? Math.max(1, numeric('quantity'))
       : 1
   const fine = Math.round((net * numeric('purity')) / 1000) * quantity
-  const estimated =
-    (kind === 'stock'
+    const purchaseBase =
+    kind === 'stock'
       ? asMoney('cost')
-      : Math.round((fine * asMoney('rate')) / 1000)) +
-    asMoney('making') +
-    asMoney('stoneValue') +
-    asMoney('charges') +
-    asMoney('tax') -
-    asMoney('discount')
+      : Math.round(
+          (fine * asMoney('rate')) / 1000,
+        ) +
+        asMoney('making') +
+        asMoney('stoneValue') +
+        asMoney('charges') -
+        asMoney('discount')
+
+  const gstRateBps = Math.max(
+    0,
+    Math.min(10000, asMoney('gst') || 0),
+  )
+
+  const purchaseTax =
+    kind === 'purchase'
+      ? taxMode === 'gst'
+        ? Math.round(
+            Math.max(0, purchaseBase) *
+              gstRateBps / 10000,
+          )
+        : taxMode === 'legacy'
+          ? asMoney('tax')
+          : 0
+      : 0
+
+  const estimated = purchaseBase + purchaseTax
   const taxable = current.reduce(
     (sum, row) => {
       const negotiated = asMoney(row.metal === 'Silver' ? 'silverRate' : 'rate')
@@ -486,9 +646,36 @@ export default function EntryForm({
     },
     asMoney('stoneValue') - asMoney('discount'),
   )
-  const saleTotal =
-    taxable +
-    Math.round((taxable * Number(fields.gst || data.settings.gst)) / 100)
+    const saleTax =
+    taxMode === 'gst'
+      ? Math.round(
+          Math.max(0, taxable) * gstRateBps / 10000,
+        )
+      : 0
+
+  const saleTotal = taxable + saleTax
+
+  const totalTax =
+    kind === 'purchase'
+      ? purchaseTax
+      : saleTax
+
+  const interstate =
+    kind === 'purchase'
+      ? supplierState !== supply
+      : data.settings.state !== supply
+
+  const cgst = interstate
+    ? 0
+    : Math.floor(totalTax / 2)
+
+  const sgst = interstate
+    ? 0
+    : totalTax - cgst
+
+  const igst = interstate
+    ? totalTax
+    : 0
   async function addCustomer() {
     setError('')
     setBusy(true)
@@ -521,9 +708,82 @@ export default function EntryForm({
     try {
       if (kind === 'sale' && !draft && !selected.length)
         throw new Error('Add at least one item to the invoice')
-      const values: Record<string, string | string[]> = { ...fields }
+      
+      const values: Record<string, string | string[]> = {
+        ...fields,
+      }
+
+      if (kind === 'sale' || kind === 'purchase') {
+        if (!draft) {
+          if (!['gst', 'non-gst', 'legacy'].includes(taxMode))
+            throw new Error('Select the tax treatment')
+
+          if (taxMode === 'gst') {
+            const enteredRate = String(fields.gst ?? '').trim()
+
+            if (
+              !/^\d{1,3}(\.\d{1,2})?$/.test(enteredRate) ||
+              Number(enteredRate) > 100
+            )
+              throw new Error('Enter a valid GST percentage')
+
+            if (!/^\d{2}$/.test(supply))
+              throw new Error('Enter the place of supply state code')
+
+            if (
+              kind === 'purchase' &&
+              !/^\d{2}$/.test(supplierState)
+            )
+              throw new Error('Enter the supplier state code')
+          }
+
+          if (
+            taxMode === 'non-gst' &&
+            (fields.taxReason || '').trim().length < 3
+          )
+            throw new Error(
+              'Enter the reason for non-GST treatment',
+            )
+        }
+
+        if (taxMode === 'legacy') {
+          delete values.taxMode
+          delete values.gst
+          delete values.taxReason
+          delete values.itcEligible
+          delete values.supplierState
+          delete values.supply
+        } else {
+          values.taxMode = taxMode
+          delete values.tax
+
+          if (taxMode === 'gst') {
+            values.gst = fields.gst
+            values.supply = supply
+
+            delete values.taxReason
+
+            if (kind === 'purchase') {
+              values.supplierState = supplierState
+              values.itcEligible =
+                fields.itcEligible || 'no'
+            }
+          } else if (taxMode === 'non-gst') {
+            delete values.gst
+            delete values.itcEligible
+            delete values.supplierState
+
+            if (kind === 'sale')
+              values.supply = supply
+            else
+              delete values.supply
+          }
+        }
+      }
+
       for (const key of Object.keys(values))
         if (!values[key]) delete values[key]
+
       if (photo && !photoUrl.current)
         photoUrl.current = (await api<{ url: string }>('photo', photo)).url
       if (photoUrl.current) values.photo = photoUrl.current
@@ -574,12 +834,21 @@ export default function EntryForm({
               value={party}
               onChange={(e) => {
                 setParty(e.target.value)
-                setFields((prev) => ({
-                  ...prev,
-                  order: '',
-                  job: '',
-                  exchange: '',
-                }))
+                setFields((prev) => {
+  const next: Record<string, string> = {
+    ...prev,
+    order: '',
+    job: '',
+    exchange: '',
+  }
+
+  if (kind === 'sale' || kind === 'purchase') {
+    delete next.supply
+    delete next.supplierState
+  }
+
+  return next
+})
               }}
             >
               <option value="">
@@ -735,7 +1004,13 @@ export default function EntryForm({
                 inputMode={
                   type === 'money' || type === 'weight' ? 'decimal' : undefined
                 }
-                value={fields[key] || ''}
+                value={
+  key === 'supply'
+    ? supply
+    : key === 'supplierState'
+      ? supplierState
+      : fields[key] || ''
+                }
                 placeholder={
                   key === 'rate' && kind === 'sale'
                     ? 'Reference ' + rate1000(data.dash.rate, 'gold').toFixed(2)
@@ -758,30 +1033,112 @@ export default function EntryForm({
           rows={2}
         />
       </Field>
+      
       {['purchase', 'exchange', 'stock'].includes(kind) && (
         <div className="estimate">
           <span>
             Net <b>{grams(net * quantity)}</b>
           </span>
+
           <span>
             Fine <b>{grams(fine)}</b>
           </span>
+
+          {kind === 'purchase' && (
+            <>
+              <span>
+                Value before GST
+                <b>{INR(purchaseBase, true)}</b>
+              </span>
+
+              {taxMode === 'gst' && (
+                <>
+                  <span>
+                    CGST <b>{INR(cgst, true)}</b>
+                  </span>
+                  <span>
+                    SGST <b>{INR(sgst, true)}</b>
+                  </span>
+                  <span>
+                    IGST <b>{INR(igst, true)}</b>
+                  </span>
+                  <span>
+                    Total GST
+                    <b>{INR(purchaseTax, true)}</b>
+                  </span>
+                  <span>
+                    Eligible input tax credit
+                    <b>
+                      {INR(
+                        fields.itcEligible === 'yes'
+                          ? purchaseTax
+                          : 0,
+                        true,
+                      )}
+                    </b>
+                  </span>
+                </>
+              )}
+
+              {taxMode === 'legacy' && (
+                <span>
+                  Input tax
+                  <b>{INR(purchaseTax, true)}</b>
+                </span>
+              )}
+
+              {taxMode === 'non-gst' && (
+                <small>Non-GST purchase</small>
+              )}
+            </>
+          )}
+
           <span>
-            Estimated total <b>{INR(estimated, true)}</b>
+            Estimated total
+            <b>{INR(estimated, true)}</b>
           </span>
         </div>
       )}
+
       {kind === 'sale' && (
         <div className="estimate">
           <span>
-            Taxable <b>{INR(taxable, true)}</b>
+            Value before GST
+            <b>{INR(taxable, true)}</b>
           </span>
+
+          {taxMode === 'gst' && (
+            <>
+              <span>
+                CGST <b>{INR(cgst, true)}</b>
+              </span>
+              <span>
+                SGST <b>{INR(sgst, true)}</b>
+              </span>
+              <span>
+                IGST <b>{INR(igst, true)}</b>
+              </span>
+              <span>
+                Total GST <b>{INR(saleTax, true)}</b>
+              </span>
+            </>
+          )}
+
+          {taxMode === 'non-gst' && (
+            <small>Non-GST sale</small>
+          )}
+
           <span>
-            Estimated invoice <b>{INR(saleTotal, true)}</b>
+            Estimated invoice
+            <b>{INR(saleTotal, true)}</b>
           </span>
-          <small>Exchange credit applies after GST.</small>
+
+          <small>
+            Exchange credit applies after invoice calculation.
+          </small>
         </div>
       )}
+
       {error && (
         <div className="form-error" role="alert">
           {error}
