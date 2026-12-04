@@ -307,8 +307,35 @@ export default function Pages({
     error?: string
   }>()
 
+  
+  const registerMap: Record<string, string> = {
+    'Transaction history': 'history',
+    'Daily summary': 'daily',
+    'Sales register': 'sales',
+    'Purchase register': 'purchases',
+    'Receipt register': 'receipts',
+    'Payment register': 'payments',
+    'Old metal acquisitions': 'exchange',
+    'Expense report': 'expenses',
+    'Cash book': 'cash',
+    'Bank book': 'bank',
+    'Tax journals': 'tax',
+    'Metal ledger': 'metal',
+    'Metal movement': 'metal',
+    'Audit history': 'audit',
+    'Daily sales': 'daily-sales',
+    'Monthly sales': 'monthly-sales',
+  }
+
+  const registerKind =
+    registerMap[report || page] || ''
+
+  const paginated =
+    taxRegister || Boolean(registerKind)
+
   const taxQuery = taxRegister
-    ? new URLSearchParams({
+    ? 'gst-report?' +
+      new URLSearchParams({
         from,
         to,
         limit: '25',
@@ -330,10 +357,26 @@ export default function Pages({
                 : 'sale',
             }),
       }).toString()
-    : ''
+
+    : registerKind
+      ? 'accounting-register?' +
+        new URLSearchParams({
+          kind: registerKind,
+          from,
+          to,
+          limit: '25',
+          offset: String(pageNo * 25),
+          search: q.trim(),
+
+          ...(registerKind === 'history' &&
+          filterStatus
+            ? { type: filterStatus }
+            : {}),
+        }).toString()
+      : ''
 
   const taxCurrent =
-    taxRegister &&
+    paginated &&
     taxResult &&
     taxResult.query === taxQuery &&
     taxResult.snapshot === data
@@ -349,13 +392,15 @@ export default function Pages({
       void api<{
         rows: Row[]
         totalCount: number
-      }>('gst-report?' + taxQuery)
+      }>(taxQuery)
         .then((result) => {
           if (!active) return
 
           const lastPage = Math.max(
             0,
-            Math.ceil(result.totalCount / 25) - 1,
+            Math.ceil(
+              result.totalCount / 25,
+            ) - 1,
           )
 
           if (pageNo > lastPage) {
@@ -391,6 +436,7 @@ export default function Pages({
       clearTimeout(timer)
     }
   }, [taxQuery, data, pageNo])
+
 
   const [form, setForm] = useState<{ kind: string; row?: Row }>()
   const [logo, setLogo] = useState<File>()
@@ -887,8 +933,9 @@ export default function Pages({
     }
   }
   
-  const filtered = taxRegister
-    ? rows
+  
+  const filtered = paginated
+    ? taxCurrent?.rows || []
     : rows.filter(
         (r) =>
           searchMatches(r, q) &&
@@ -901,14 +948,14 @@ export default function Pages({
       ? 12
       : 25
 
-  const showing = taxRegister
+  const showing = paginated
     ? filtered
     : (inventory ? itemRows : filtered).slice(
         pageNo * rowLimit,
         (pageNo + 1) * rowLimit,
       )
 
-  const total = taxRegister
+  const total = paginated
     ? taxCurrent?.totalCount ?? 0
     : inventory
       ? itemRows.length
@@ -916,8 +963,8 @@ export default function Pages({
 
   const exportRows = () =>
     csv(
-      taxRegister
-        ? report
+      paginated
+        ? (report || page)
             .toLowerCase()
             .replaceAll(' ', '-') +
           '-page-' +
@@ -927,6 +974,7 @@ export default function Pages({
             .replaceAll(' ', '-'),
       inventory ? itemRows : filtered,
     )
+
 
   const toolbar = (
     <div className="list-toolbar">
@@ -1040,11 +1088,29 @@ export default function Pages({
             }}
           >
             <option value="">All types</option>
+            
             {[
-              ...new Set(
-                [...data.drafts, ...data.history].map((r) => str(r.type)),
-              ),
+              'sale',
+              'purchase',
+              'exchange',
+              'receipt',
+              'payment',
+              'income',
+              'expense',
+              'capital',
+              'drawings',
+              'transfer',
+              'stock',
+              'adjustment',
+              'metal-settlement',
+              'job-issue',
+              'job-receive',
+              'order',
+              'order-status',
+              'opening',
+              'reversal',
             ].map((c) => (
+
               <option key={c} value={c}>
                 {title(c)}
               </option>
@@ -1071,7 +1137,7 @@ export default function Pages({
           disabled={!total}
         >
                     <Download size={16} />
-          {taxRegister ? 'CSV (this page)' : 'CSV'}
+                    {paginated ? 'CSV (this page)' : 'CSV'}
         </button>
       </div>
     </div>
@@ -1213,23 +1279,15 @@ export default function Pages({
           )}
 
           
-          {taxRegister && (
+          
+          {paginated && (
             <p>
-              All matching tax records are accessible
+              All matching records are accessible
               through pagination. Each page displays
-              up to 25 records. CSV currently exports
-              the displayed page only.
+              up to 25 records.
             </p>
           )}
 
-          {report === 'Tax journals' &&
-            data.books.length >= 2000 && (
-              <p>
-                Tax journals currently use the latest
-                2,000 accounting journal records.
-                Narrow the date range if necessary.
-              </p>
-            )}
 
 
           {data.taxReport?.totals.some(
@@ -1344,15 +1402,17 @@ export default function Pages({
         >
           {toolbar}
           
-          {taxRegister && !taxCurrent ? (
+          
+          {paginated && !taxCurrent ? (
             <p role="status">
-              Loading tax records...
+              Loading accounting records...
             </p>
-          ) : taxRegister && taxCurrent?.error ? (
+          ) : paginated && taxCurrent?.error ? (
             <p className="form-error" role="alert">
               {taxCurrent.error}
             </p>
           ) : inventory && layout === 'Gallery' ? (
+
 
             showing.length ? (
               <div className="gallery">
