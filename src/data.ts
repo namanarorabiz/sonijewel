@@ -30,7 +30,15 @@ export interface Snapshot {
   backups: Row[]
   books: Row[]
   metalbook: Row[]
-  drafts: Row[]
+    drafts: Row[]
+  taxReport?: {
+    from: string
+    to: string
+    rows: Row[]
+    totals: Row[]
+    totalCount: number
+    truncated: boolean
+  }
 }
 export type Transaction = {
   id: string
