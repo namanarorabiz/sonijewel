@@ -1,5 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { Download, Grid2X2, List, Plus, Search } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } 
+  
+import {
+  Download,
+  Grid2X2,
+  List,
+  Plus,
+  Search,
+  MessageCircle,
+} from 'lucide-react'
+
 import { activityColumns, stockSummary, summary } from './financial'
 import {
   Badge,
@@ -444,6 +453,8 @@ export default function Pages({
   const [logo, setLogo] = useState<File>()
   const [draft, setDraft] = useState<Row>()
   const [statement, setStatement] = useState<Row[]>([])
+    const [statementReady, setStatementReady] =
+    useState('')
   const [statementError, setStatementError] = useState('')
   const [confirm, setConfirm] = useState<{ id: string; kind: string }>()
   const [confirmError, setConfirmError] = useState('')
@@ -485,20 +496,192 @@ export default function Pages({
         ),
     [currentInventory, q, category, purity, filterStatus, sort],
   )
+  
   const getParty = async (row: Row) => {
     setStatement([])
+    setStatementReady('')
     setStatementError('')
     setForm({ kind: 'statement', row })
+
     try {
-      setStatement(
-        await api<Row[]>(
-          'party-history?id=' + row.id + '&from=' + from + '&to=' + to,
-        ),
+      const rows = await api<Row[]>(
+        'party-history?id=' +
+          row.id +
+          '&from=' +
+          from +
+          '&to=' +
+          to,
       )
+
+      setStatement(rows)
+      setStatementReady(str(row.id))
     } catch (e) {
       setStatementError((e as Error).message)
     }
   }
+
+  async function shareLedger(p: Row) {
+    if (
+      statementReady !== str(p.id) ||
+      statementError
+    ) {
+      notice('Please load the ledger first.')
+      return
+    }
+
+    let phone = str(p.phone)
+      .replace(/\D/g, '')
+
+    if (
+      phone.length === 11 &&
+      phone.startsWith('0')
+    ) {
+      phone = phone.slice(1)
+    }
+
+    if (phone.length === 10) {
+      phone = '91' + phone
+    }
+
+    if (!/^[1-9]\d{7,14}$/.test(phone)) {
+      notice('Please save a valid mobile number.')
+      return
+    }
+
+    const business = str(
+      data.settings.name || "Soni Jewel's",
+    )
+
+    const rows = statement.map((r) => ({
+      Date: date(r.date),
+      Reference: str(r.reference),
+      Particulars: str(r.description),
+      'INR movement':
+        num(r.money) / 100,
+      'Gold movement (g)':
+        num(r.gold) / 1000,
+      'Silver movement (g)':
+        num(r.silver) / 1000,
+    }))
+
+    const headers = [
+      'Date',
+      'Reference',
+      'Particulars',
+      'INR movement',
+      'Gold movement (g)',
+      'Silver movement (g)',
+    ] as const
+
+    const escapeCell = (value: unknown) => {
+      let text = str(value)
+
+      if (
+        /^[=+@\t\r]/.test(text) ||
+        /^-(?!\d+(\.\d+)?$)/.test(text)
+      ) {
+        text = "'" + text
+      }
+
+      return '"' +
+        text.replaceAll('"', '""') +
+        '"'
+    }
+
+    const body = [
+      headers.map(escapeCell).join(','),
+      ...rows.map((r) =>
+        headers
+          .map((key) =>
+            escapeCell(r[key]),
+          )
+          .join(','),
+      ),
+    ].join('\r\n')
+
+    const filename =
+      (demo ? 'DEMO-' : '') +
+      str(p.name)
+        .replace(/[^a-zA-Z0-9_-]/g, '_') +
+      '-Ledger-' +
+      from +
+      '-to-' +
+      to +
+      '.csv'
+
+    const file = new File(
+      ['\uFEFF', body],
+      filename,
+      { type: 'text/csv' },
+    )
+
+    const message = [
+      ...(demo ? ['DEMO DOCUMENT'] : []),
+      '*' + business + '*',
+      '*Party Ledger Statement*',
+      '',
+      'Dear ' + str(p.name) + ',',
+      'Period: ' +
+        date(from) +
+        ' to ' +
+        date(to),
+      '',
+      'Please find your ledger statement attached.',
+      '',
+      'Thank you.',
+    ].join('\n')
+
+    if (
+      navigator.share &&
+      navigator.canShare?.({
+        files: [file],
+      })
+    ) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: 'Party Ledger',
+          text: message,
+        })
+
+        return
+      } catch (e) {
+        if (
+          (e as Error).name ===
+          'AbortError'
+        ) {
+          return
+        }
+      }
+    }
+
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+
+    link.href = url
+    link.download = filename
+    link.click()
+
+    setTimeout(
+      () => URL.revokeObjectURL(url),
+      1000,
+    )
+
+    window.open(
+      'https://wa.me/' +
+        phone +
+        '?text=' +
+        encodeURIComponent(message),
+      '_blank',
+      'noopener,noreferrer',
+    )
+
+    notice(
+      'Ledger downloaded. Attach the CSV in WhatsApp.',
+    )
+  }
+
+
   const managed = async (fn: () => Promise<unknown>, message: string) => {
     setActionError('')
     setActionBusy(true)
@@ -1695,7 +1878,27 @@ export default function Pages({
                 >
                   Print / PDF
                 </button>
+               
                 <button
+                  className="button primary"
+                  style={{
+                    background: '#128C7E',
+                    borderColor: '#128C7E',
+                    color: '#ffffff',
+                  }}
+                  disabled={
+                    statementReady !== str(p.id) ||
+                    Boolean(statementError)
+                  }
+                  onClick={() =>
+                    void shareLedger(p)
+                  }
+                >
+                  <MessageCircle size={17} />
+                  Share Ledger
+                </button>
+
+                  <button
                   className="button primary"
                   onClick={() => setForm({ kind: 'party', row: p })}
                 >
