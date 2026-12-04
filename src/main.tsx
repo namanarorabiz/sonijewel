@@ -222,6 +222,10 @@ function Login({
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState(true)
   const [isSetup, setIsSetup] = useState(false)
+  
+  const [requiresCode, setRequiresCode] =
+    useState(false)
+
 
   const [checkFailed, setCheckFailed] =
     useState(false)
@@ -235,11 +239,18 @@ function Login({
     setError('')
 
     try {
+      
       const result = await api<{
         required: boolean
+        requiresCode?: boolean
       }>('setup-status')
 
+      setRequiresCode(
+        Boolean(result.requiresCode),
+      )
+
       setIsSetup(result.required && !local)
+
     } catch (err) {
       setCheckFailed(true)
       setError((err as Error).message)
@@ -299,12 +310,17 @@ function Login({
 
     try {
       if (isSetup) {
+        
         await api('setup', {
           username: fields.username,
           password: fields.password,
           confirmPassword:
             fields.confirmPassword,
+          setupKey: requiresCode
+            ? fields.setupKey
+            : undefined,
         })
+
       } else {
         await api('login', {
           username: fields.username,
