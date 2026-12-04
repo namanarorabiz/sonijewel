@@ -947,11 +947,14 @@ export async function post(db: D1Database, payload: unknown) {
     const cost = items.reduce((sum, item) => sum + item.cost, 0)
     pair('cogs', 'finished', cost)
     saved = {
-      ...saved,
-      items,
-      taxable,
-      taxes,
-      cost,
+  ...saved,
+  items,
+  taxable,
+  taxes,
+  taxMode,
+  taxReason,
+  gstRateBps: taxRate,
+  cost,
       discount,
       stones,
       supply,
