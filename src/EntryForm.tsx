@@ -321,8 +321,10 @@ export default function EntryForm({
   const spec: Record<string, Spec[]> = {
 
     sale: [
-      amount('rate', 'Gold rate (₹ / fine g)'),
-      amount('silverRate', 'Silver rate (₹ / fine g)'),
+      
+      amount('rate', 'Gold rate (₹ / net g)'),
+      amount('silverRate', 'Silver rate (₹ / net g)'),
+
       drop('makingMode', 'Making charge basis', [
         ['fixed', 'Fixed per piece'],
         ['gram', 'Per net gram'],
@@ -370,7 +372,7 @@ export default function EntryForm({
         ? [field('quantity', 'Quantity of identical pieces', 'integer')]
         : []),
       ...geometry,
-      rate,
+            amount('rate', 'Agreed rate (₹ per net g)'),
       amount('making', 'Making charges (₹)'),
       amount('stoneValue', 'Stone charges (₹)'),
       amount('charges', 'Other charges (₹)'),
@@ -601,7 +603,14 @@ export default function EntryForm({
     kind === 'stock'
       ? asMoney('cost')
       : Math.round(
-          (fine * asMoney('rate')) / 1000,
+          
+          (
+            (kind === 'purchase'
+              ? net * quantity
+              : fine) *
+            asMoney('rate')
+          ) / 1000,
+
         ) +
         asMoney('making') +
         asMoney('stoneValue') +
@@ -630,7 +639,15 @@ export default function EntryForm({
     (sum, row) => {
       const negotiated = asMoney(row.metal === 'Silver' ? 'silverRate' : 'rate')
       const value = negotiated
-        ? Math.round((num(row.fine) * negotiated) / 1000)
+        
+        ? Math.round(
+            (
+              num(row.gross) -
+              num(row.stone) -
+              num(row.deductions)
+            ) * negotiated / 1000,
+          )
+
         : num(row.price)
       return (
         sum +
