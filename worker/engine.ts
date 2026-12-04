@@ -861,14 +861,46 @@ export async function post(db: D1Database, payload: unknown) {
     if (discount >= subtotal)
       throw new Error('Discount must be below the sale value')
     const taxable = subtotal - discount
-    const supply = z
-      .string()
-      .regex(/^\d{2}$/)
-      .parse(text('supply', customer.gstin.slice(0, 2) || config.state))
-    const taxRate = decimal(text('gst', config.gst), 2)
-    if (taxRate > 10000) throw new Error('Invalid GST rate')
-    const taxes = gst(taxable, taxRate, supply !== config.state)
-    amount = taxable + taxes.total
+    const taxMode = text('taxMode')
+  ? z.enum(['gst', 'non-gst']).parse(text('taxMode'))
+  : 'legacy'
+
+const taxReason =
+  taxMode === 'non-gst'
+    ? z.string()
+        .min(3, 'Enter the reason for non-GST treatment')
+        .max(250)
+        .parse(text('taxReason'))
+    : ''
+
+const supply = z
+  .string()
+  .regex(/^\d{2}$/)
+  .parse(
+    text(
+      'supply',
+      customer.gstin.slice(0, 2) || config.state,
+    ),
+  )
+
+if (taxMode === 'gst' && !text('gst'))
+  throw new Error('Enter the applicable GST rate')
+
+const taxRate =
+  taxMode === 'non-gst'
+    ? 0
+    : decimal(text('gst', config.gst), 2)
+
+if (taxRate > 10000)
+  throw new Error('Invalid GST rate')
+
+const taxes = gst(
+  taxable,
+  taxRate,
+  supply !== config.state,
+)
+
+amount = taxable + taxes.total
     const monetary = value('paid'),
       second = value('secondPaid')
     const secondMethod = z.enum(METHODS).parse(text('secondMethod', 'bank'))
