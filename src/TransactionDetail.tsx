@@ -68,6 +68,7 @@ function words(n: number): string {
     (n % base ? ' ' + words(n % base) : '')
   )
 }
+
 function Invoice({
   record,
   demo,
@@ -77,47 +78,194 @@ function Invoice({
   demo: boolean
   compact: boolean
 }) {
-  const d = record.data,
-    items = d.items as Row[],
-    config = d.config as Record<string, string>,
-    customer = d.customer as Row,
-    taxes = d.taxes as Row,
-    paise = record.amount % 100
+  const d = record.data
+  const items = d.items as Row[]
+  const config = d.config as Record<string, string>
+  const customer = d.customer as Row
+  const taxes = d.taxes as Row
+  const request = (d.request ?? {}) as Row
+
+  const taxMode = str(d.taxMode)
+  const nonGst = taxMode === 'non-gst'
+
+  const totalTax =
+    num(taxes.cgst) +
+    num(taxes.sgst) +
+    num(taxes.igst)
+
+  const legacy =
+    taxMode !== 'gst' &&
+    taxMode !== 'non-gst'
+
+  const invoiceTitle = nonGst
+    ? 'Non-GST Sales Invoice'
+    : taxMode === 'gst' || totalTax > 0
+      ? 'GST Tax Invoice'
+      : 'Sales Invoice'
+
+  const originalRate = str(
+    request.gst ?? config.gst,
+  ).trim()
+
+  const gstRate =
+    typeof d.gstRateBps === 'number'
+      ? d.gstRateBps / 100
+      : /^\d{1,3}(\.\d{1,2})?$/.test(
+            originalRate,
+          )
+        ? Number(originalRate)
+        : null
+
+  const showRate =
+    !nonGst &&
+    gstRate !== null &&
+    gstRate >= 0 &&
+    gstRate <= 100
+
+  const paise = record.amount % 100
+
+  const taxRows: [string, unknown][] =
+    nonGst
+      ? []
+      : [
+          [
+            num(taxes.cgst) > 0 && showRate
+              ? `CGST @ ${Number(gstRate) / 2}%`
+              : 'CGST',
+            taxes.cgst,
+          ],
+          [
+            num(taxes.sgst) > 0 && showRate
+              ? `SGST @ ${Number(gstRate) / 2}%`
+              : 'SGST',
+            taxes.sgst,
+          ],
+          [
+            num(taxes.igst) > 0 && showRate
+              ? `IGST @ ${gstRate}%`
+              : 'IGST',
+            taxes.igst,
+          ],
+        ]
+
+  const totals: [string, unknown][] = [
+    ['Stone charges', d.stones],
+    ['Discount', -num(d.discount)],
+
+    [
+      nonGst
+        ? 'Value before tax'
+        : 'Taxable value',
+      d.taxable,
+    ],
+
+    ...taxRows,
+
+    ['Invoice total', record.amount],
+    ['Exchange adjustment', d.exchangeCredit],
+    ['Order cash advance applied', d.orderCredit],
+    ['Order metal advance applied', d.orderMetalCredit],
+    ['Amount received', d.paid],
+    ['INR balance due', d.dueMoney],
+    ['Metal due at agreed INR value', d.agreedValue],
+  ]
+
   return (
-    <article className={'invoice ' + (compact ? 'compact' : '')}>
+    <article
+      className={
+        'invoice ' +
+        (compact ? 'compact' : '')
+      }
+    >
       <header className="invoice-header">
         <div>
           {config.logo ? (
-            <img className="invoice-logo" src={config.logo} alt={config.name} />
+            <img
+              className="invoice-logo"
+              src={config.logo}
+              alt={config.name}
+            />
           ) : (
             <Brand />
           )}
+
           <strong>{config.name}</strong>
+
           <p>
             {config.address}
             <br />
-            {[config.phone, config.gstin ? 'GSTIN ' + config.gstin : '']
+
+            {[
+              config.phone,
+              config.gstin
+                ? 'GSTIN ' + config.gstin
+                : '',
+            ]
               .filter(Boolean)
               .join(' · ')}
           </p>
         </div>
+
         <div>
-          <h2>GST Tax Invoice</h2>
+          <h2>{invoiceTitle}</h2>
+
           <strong>{record.reference}</strong>
+
           <p>
             {date(record.date)}
             <br />
+
             Place of supply {str(d.supply)}
+
+            {showRate && (
+              <>
+                <br />
+                GST rate: {gstRate}%
+              </>
+            )}
+
+            {nonGst && (
+              <>
+                <br />
+                GST not charged
+              </>
+            )}
           </p>
-          {demo && <small>Fictional demonstration invoice</small>}
+
+          {demo && (
+            <small>
+              Fictional demonstration invoice
+            </small>
+          )}
         </div>
       </header>
+
       <div className="invoice-customer">
         <small>BILL TO</small>
+
         <strong>{customer.name}</strong>
+
         <span>{customer.address}</span>
-        {customer.gstin && <span>GSTIN {customer.gstin}</span>}
+
+        {customer.gstin && (
+          <span>GSTIN {customer.gstin}</span>
+        )}
       </div>
+
+      {nonGst && Boolean(d.taxReason) && (
+        <p>
+          <strong>Tax treatment: </strong>
+          {str(d.taxReason)}
+        </p>
+      )}
+
+      {legacy && totalTax === 0 && (
+        <small>
+          Historical invoice — original tax
+          classification was not recorded.
+        </small>
+      )}
+
       <Table
         rows={items}
         columns={[
@@ -128,64 +276,131 @@ function Invoice({
               <>
                 <strong>{v}</strong>
                 <br />
+
                 <small>
-                  {r.sku} · HSN {config.hsn} {r.huid && ' · HUID ' + r.huid}
+                  {r.sku}
+                  {config.hsn &&
+                    ' · HSN ' + config.hsn}
+                  {r.huid &&
+                    ' · HUID ' + r.huid}
                 </small>
               </>
             ),
           ],
-          ['Purity', 'purity', (v, r) => r.metal + ' ' + v + '‰'],
-          ['Gross / net', 'gross', (v, r) => grams(v) + ' / ' + grams(r.net)],
+
+          [
+            'Purity',
+            'purity',
+            (v, r) =>
+              r.metal + ' ' + v + '‰',
+          ],
+
+          [
+            'Gross / net',
+            'gross',
+            (v, r) =>
+              grams(v) +
+              ' / ' +
+              grams(r.net),
+          ],
+
           [
             'Fine rate',
             'rate',
-            (v) => (v ? INR(v, true) + '/g' : 'Item price'),
+            (v) =>
+              v
+                ? INR(v, true) + '/g'
+                : 'Item price',
           ],
-          ['Making', 'labour', (v) => INR(v, true)],
-          ['Value', 'metalValue', (v, r) => INR(num(v) + num(r.labour), true)],
+
+          [
+            'Making',
+            'labour',
+            (v) => INR(v, true),
+          ],
+
+          [
+            'Value',
+            'metalValue',
+            (v, r) =>
+              INR(
+                num(v) + num(r.labour),
+                true,
+              ),
+          ],
         ]}
       />
+
       <div className="invoice-totals">
-        {[
-          ['Stone charges', d.stones],
-          ['Discount', -num(d.discount)],
-          ['Taxable value', d.taxable],
-          ['CGST', taxes.cgst],
-          ['SGST', taxes.sgst],
-          ['IGST', taxes.igst],
-          ['Invoice total', record.amount],
-          ['Exchange adjustment', d.exchangeCredit],
-          ['Order cash advance applied', d.orderCredit],
-          ['Order metal advance applied', d.orderMetalCredit],
-          ['Amount received', d.paid],
-          ['INR balance due', d.dueMoney],
-          ['Metal due at agreed INR value', d.agreedValue],
-        ].map(([label, value]) => (
-          <div key={str(label)}>
-            <span>{str(label)}</span>
-            <strong>{INR(value, true)}</strong>
+        {totals.map(([label, value], index) => (
+          <div
+            key={label}
+            style={
+              label === 'Invoice total'
+                ? {
+                    borderTop:
+                      '1px solid var(--border)',
+                    paddingTop: 5,
+                    fontSize: '0.9rem',
+                  }
+                : index === 6
+                  ? {
+                      borderTop: 'none',
+                      paddingTop: 0,
+                      fontSize: 'inherit',
+                    }
+                  : undefined
+            }
+          >
+            <span>{label}</span>
+
+            <strong>
+              {INR(value, true)}
+            </strong>
           </div>
         ))}
+
         {num(d.metalDue) > 0 && (
           <div>
             <span>Fine metal due</span>
+
             <strong>
-              {grams(d.metalDue)} {str((d.request as Row).metal)}
+              {grams(d.metalDue)}{' '}
+              {str(d.metal ?? request.metal)}
             </strong>
           </div>
         )}
       </div>
+
       <p className="invoice-words">
-        Amount in words · {title(words(Math.floor(record.amount / 100)))} rupees
-        {paise ? ' and ' + words(paise) + ' paise' : ''} only
+        Amount in words ·{' '}
+
+        {title(
+          words(
+            Math.floor(record.amount / 100),
+          ),
+        )}{' '}
+
+        rupees
+
+        {paise
+          ? ' and ' + words(paise) + ' paise'
+          : ''}{' '}
+
+        only
       </p>
+
       <footer className="invoice-footer">
         <span>{config.terms}</span>
-        <strong>Authorised signature</strong>
+
+        <strong>
+          Authorised signature
+        </strong>
       </footer>
     </article>
   )
 }
+
 export default function TransactionDetail({
   record,
   demo,
