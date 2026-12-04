@@ -1326,14 +1326,18 @@ export default function Pages({
             ))}
           </Select>
         )}
+        
         <button
           className="button subtle"
-          onClick={exportRows}
-          disabled={!total}
+          onClick={() => void exportRows()}
+          disabled={!total || exportBusy}
         >
-                    <Download size={16} />
-                    {paginated ? 'CSV (this page)' : 'CSV'}
+          <Download size={16} />
+          {exportBusy
+            ? 'Exporting...'
+            : 'Export CSV'}
         </button>
+
       </div>
     </div>
   )
