@@ -966,6 +966,106 @@ export default function TransactionDetail({
     metal = record.data.metals as Row[] | undefined
   const canReverse = record.type !== 'reversal'
   
+  async function exportJournal() {
+    if (!journal?.length) {
+      notice('No accounting entries to export.')
+      return
+    }
+
+    try {
+      const snapshot = await api<
+        import('./data').Snapshot
+      >(
+        'snapshot?from=' +
+          record.date +
+          '&to=' +
+          record.date,
+      )
+
+      const accounts = new Map(
+        snapshot.accounts.map((r) => [
+          str(r.code),
+          str(r.label),
+        ]),
+      )
+
+      const parties = new Map(
+        snapshot.parties.map((r) => [
+          str(r.id),
+          str(r.name),
+        ]),
+      )
+
+      const rows: Row[] = journal.map((r) => ({
+        reference: record.reference,
+        date: record.date,
+        account:
+          accounts.get(str(r.account)) ||
+          title(r.account),
+        party: r.party
+          ? parties.get(str(r.party)) ||
+            'Unknown party'
+          : '',
+        debit: Math.max(num(r.amount), 0),
+        credit: Math.max(-num(r.amount), 0),
+      }))
+
+      rows.push({
+        reference: '',
+        date: '',
+        account: 'TOTAL',
+        party: '',
+        debit: rows.reduce(
+          (sum, r) => sum + num(r.debit),
+          0,
+        ),
+        credit: rows.reduce(
+          (sum, r) => sum + num(r.credit),
+          0,
+        ),
+      })
+
+      csv(
+        record.reference + '-Journal',
+        rows,
+        [
+          {
+            key: 'reference',
+            label: 'Transaction Reference',
+          },
+          {
+            key: 'date',
+            label: 'Date',
+            unit: 'date',
+          },
+          {
+            key: 'account',
+            label: 'Account',
+          },
+          {
+            key: 'party',
+            label: 'Party Name',
+          },
+          {
+            key: 'debit',
+            label: 'Debit (INR)',
+            unit: 'inr',
+          },
+          {
+            key: 'credit',
+            label: 'Credit (INR)',
+            unit: 'inr',
+          },
+        ],
+      )
+
+      notice('Journal exported successfully.')
+    } catch (e) {
+      notice((e as Error).message)
+    }
+  }
+
+
   async function sharePDF(file: File) {
     const row = record as unknown as Row
 
@@ -1273,7 +1373,7 @@ export default function TransactionDetail({
         {journal && (
           <button
             className="button subtle"
-            onClick={() => csv(record.reference, journal)}
+                        onClick={() => void exportJournal()}
           >
             <Download size={15} /> Journal CSV
           </button>
