@@ -312,7 +312,9 @@ function Invoice({
           ],
 
           [
-            'Fine rate',
+                        d.pricingBasis === 'net'
+              ? 'Net rate'
+              : 'Fine rate',
             'rate',
             (v) =>
               v
@@ -566,6 +568,7 @@ function PurchaseVoucher({
             metal: str(d.metal),
             purity: num(d.purity),
             mode: str(d.mode),
+                        net: num(d.net),
             fine: num(d.fine),
             rate: num(d.rate),
             quantity: num(d.quantity ?? 1),
@@ -580,9 +583,17 @@ function PurchaseVoucher({
           ],
           ['Purchase type', 'mode', title],
           ['Quantity', 'quantity'],
+                    ...(d.pricingBasis === 'net'
+            ? [
+                ['Net weight', 'net', grams]
+                  as [string, string, typeof grams],
+              ]
+            : []),
           ['Fine weight', 'fine', grams],
           [
-            'Fine rate',
+                        d.pricingBasis === 'net'
+              ? 'Net rate'
+              : 'Fine rate',
             'rate',
             (v) => INR(v, true) + '/g',
           ],
