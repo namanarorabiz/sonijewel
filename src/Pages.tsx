@@ -2072,7 +2072,52 @@ export default function Pages({
               <footer className="modal-actions">
                 <button
                   className="button subtle"
-                  onClick={() => csv(str(p.name), statement)}
+                  
+                  disabled={
+                    statementReady !== str(p.id) ||
+                    Boolean(statementError)
+                  }
+                  onClick={() =>
+                    csv(
+                      str(p.name) +
+                        '-Ledger-' +
+                        from +
+                        '-to-' +
+                        to,
+                      statement,
+                      [
+                        {
+                          key: 'date',
+                          label: 'Date',
+                          unit: 'date',
+                        },
+                        {
+                          key: 'reference',
+                          label: 'Reference',
+                        },
+                        {
+                          key: 'description',
+                          label: 'Particulars',
+                        },
+                        {
+                          key: 'money',
+                          label: 'INR Movement',
+                          unit: 'inr',
+                        },
+                        {
+                          key: 'gold',
+                          label: 'Gold (g)',
+                          unit: 'grams',
+                        },
+                        {
+                          key: 'silver',
+                          label: 'Silver (g)',
+                          unit: 'grams',
+                        },
+                      ],
+                    )
+                  }
+
                 >
                   Export CSV
                 </button>
