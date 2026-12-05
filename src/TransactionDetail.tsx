@@ -583,12 +583,11 @@ function PurchaseVoucher({
           ],
           ['Purchase type', 'mode', title],
           ['Quantity', 'quantity'],
-                    ...(d.pricingBasis === 'net'
-            ? [
-                ['Net weight', 'net', grams]
-                  as [string, string, typeof grams],
-              ]
+                    
+          ...(d.pricingBasis === 'net'
+            ? ([['Net weight', 'net', grams]] as [string, string, typeof grams][])
             : []),
+
           ['Fine weight', 'fine', grams],
           [
                         d.pricingBasis === 'net'
