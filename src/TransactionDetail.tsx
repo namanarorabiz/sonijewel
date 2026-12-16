@@ -177,6 +177,250 @@ function Invoice({
     ['Metal due at agreed INR value', d.agreedValue],
   ]
 
+  
+  if (!compact) {
+    const subtotal = items.reduce(
+      (sum, item) => sum + num(item.metalValue), 0
+    )
+
+    const making = items.reduce(
+      (sum, item) => sum + num(item.labour), 0
+    )
+
+    const splitAmount = (value: unknown) => {
+      const amount = num(value)
+      return [
+        (amount < 0 ? '-' : '') +
+          Math.floor(Math.abs(amount) / 100)
+            .toLocaleString('en-IN'),
+        String(Math.abs(amount) % 100).padStart(2, '0'),
+      ]
+    }
+
+    const amountCells = (value: unknown) => {
+      const [rs, p] = splitAmount(value)
+      return (
+        <>
+          <td className="bill-number">{rs}</td>
+          <td className="bill-number">{p}</td>
+        </>
+      )
+    }
+
+    const summaryRows: [string, unknown][] = [
+      ['Making charges etc.', making],
+      ...(num(d.stones)
+        ? [['Stone charges', d.stones] as [string, unknown]]
+        : []),
+      ...(num(d.discount)
+        ? [['Discount', -num(d.discount)] as [string, unknown]]
+        : []),
+      [nonGst ? 'Value before tax' : 'Taxable value', d.taxable],
+      ...taxRows,
+      ['Total', record.amount],
+    ]
+
+    const settlementRows = totals.slice(
+      totals.findIndex(([label]) => label === 'Invoice total') + 1
+    )
+
+    return (
+      <article className="invoice traditional-invoice">
+        <header className="bill-header">
+          <h3>{nonGst ? 'NON-GST SALES INVOICE' :
+            legacy && !totalTax ? 'SALES INVOICE' : 'TAX INVOICE'}</h3>
+
+          <div className="bill-reference">
+            <span>Date: {date(record.date)}</span>
+            <span>INVOICE NO: {record.reference}</span>
+          </div>
+
+          {config.logo && (
+            <img className="bill-logo" src={config.logo}
+              alt={config.name} />
+          )}
+
+          <h1>{config.name}</h1>
+          <div>{config.address}</div>
+          <div>
+            Ph. No.: {config.phone}
+            {config.email && ' | Email: ' + config.email}
+          </div>
+
+          {config.gstin && (
+            <strong>GSTIN No.: {config.gstin}</strong>
+          )}
+
+          {demo && (
+            <p>Fictional demonstration invoice</p>
+          )}
+        </header>
+
+        <section className="bill-parties">
+          <div>
+            <p><b>Name:</b> {customer.name}</p>
+            <p><b>Address:</b> {customer.address}</p>
+            <p><b>State code:</b> {
+              str(customer.gstin).slice(0, 2) || str(d.supply)
+            }</p>
+            <p><b>GSTIN No.:</b> {customer.gstin || '—'}</p>
+          </div>
+          <div>
+            <p><b>Transport:</b> {str(request.transport) || '—'}</p>
+            <p><b>GR. No.:</b> {str(request.grNo) || '—'}</p>
+            <p><b>Ph. No.:</b> {customer.phone || '—'}</p>
+            <p><b>Place of supply:</b> {str(d.supply)}</p>
+          </div>
+        </section>
+
+        {nonGst && Boolean(d.taxReason) && (
+          <p>Tax treatment: {str(d.taxReason)}</p>
+        )}
+
+        <div className="bill-table-wrap">
+          <table className="bill-table">
+            <colgroup>
+              <col style={{ width: '7%' }} />
+              <col style={{ width: '31%' }} />
+              <col style={{ width: '16%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '13%' }} />
+              <col style={{ width: '16%' }} />
+              <col style={{ width: '5%' }} />
+            </colgroup>
+
+            <thead>
+              <tr>
+                <th>S. No.</th>
+                <th>DESCRIPTION OF GOODS</th>
+                <th>HSN CODE</th>
+                <th>QTY (g)</th>
+                <th>RATE</th>
+                <th colSpan={2}>AMOUNT<br />Rs. &nbsp; P.</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {items.map((item, index) => (
+                <tr className="bill-item" key={index}>
+                  <td>{index + 1}</td>
+                  <td>
+                    <b>{item.name}</b>
+                    <br />
+                    {item.metal} · {item.purity}‰
+                    {Boolean(item.huid) && (
+                      <><br />HUID: {item.huid}</>
+                    )}
+                    {num(item.gross) !== num(item.net) && (
+                      <><br />Gross: {grams(item.gross)}</>
+                    )}
+                  </td>
+                  <td>{config.hsn}</td>
+                  <td>{grams(
+                    d.pricingBasis === 'net'
+                      ? item.net : item.fine
+                  )}</td>
+                  <td>
+                    {num(item.rate)
+                      ? INR(item.rate, true) + '/g'
+                      : 'Item price'}
+                  </td>
+                  {amountCells(item.metalValue)}
+                </tr>
+              ))}
+
+              {items.length < 6 && (
+                <tr className="bill-filler">
+                  <td /><td /><td /><td />
+                  <td /><td /><td />
+                </tr>
+              )}
+
+              <tr>
+                <td colSpan={3} />
+                <th colSpan={2}>Sub Total</th>
+                {amountCells(subtotal)}
+              </tr>
+
+              {summaryRows.map(([label, value], index) => (
+                <tr
+                  key={label}
+                  className={label === 'Total'
+                    ? 'bill-grand-total' : 'bill-summary'}
+                >
+                  {index === 0 && (
+                    <td colSpan={3} rowSpan={2}
+                      className="bill-words">
+                      <b>TOTAL INVOICE VALUE (IN WORDS)</b>
+                      <p>
+                        {title(words(Math.floor(record.amount / 100)))}
+                        {' rupees'}
+                        {paise ? ' and ' + words(paise) + ' paise' : ''}
+                        {' only'}
+                      </p>
+                    </td>
+                  )}
+
+                  {index === 2 && (
+                    <td colSpan={3}
+                      rowSpan={summaryRows.length - 2}
+                      className="bill-bank">
+                      <b>Bank Details:</b>
+                      <p>Bank Account Number: {config.bankAccount || '—'}</p>
+                      <p>IFSC Code: {config.bankIfsc || '—'}</p>
+                      <p>Bank Name: {config.bankName || '—'}</p>
+                      {config.bankBranch && (
+                        <p>Branch: {config.bankBranch}</p>
+                      )}
+                    </td>
+                  )}
+
+                  <th colSpan={2}>{label}</th>
+                  {amountCells(value)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="bill-settlement">
+          {settlementRows.map(([label, value]) => (
+            <div key={label}>
+              <span>{label}</span>
+              <b>{INR(value, true)}</b>
+            </div>
+          ))}
+
+          {num(d.metalDue) > 0 && (
+            <div>
+              <span>Fine metal due</span>
+              <b>{grams(d.metalDue)} {str(d.metal)}</b>
+            </div>
+          )}
+        </div>
+
+        <footer className="bill-footer">
+          <div>
+            <b>Terms & Conditions</b>
+            <p>{config.terms}</p>
+          </div>
+
+          <div className="bill-signature">
+            Receiver's signature
+          </div>
+
+          <div>
+            <b>For {config.name}</b>
+            <div className="bill-signature">
+              Authorised Signatory
+            </div>
+          </div>
+        </footer>
+      </article>
+    )
+  }
+
+
   return (
     <article
       className={
