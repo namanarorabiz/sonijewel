@@ -1489,11 +1489,15 @@ export default function TransactionDetail({
       notice('Reversal posted')
       if (withReplacement) {
         const original = record.data.request as Record<string, unknown>
+        
         const fields = Object.fromEntries(
           Object.entries(original ?? {}).filter(
-            ([, v]) => typeof v === 'string',
-          ),
+            ([key, v]) =>
+              typeof v === 'string' ||
+              (key === 'stockLines' && Array.isArray(v))
+          )
         ) as Record<string, string>
+
         replace({
           kind: record.type,
           fields,
