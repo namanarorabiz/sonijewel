@@ -2067,6 +2067,35 @@ export default function Pages({
               </div>
             </FormSave>
           )}
+        
+          {p && form.kind === 'stock-group' && (
+            <>
+              <GridStats
+                items={[
+                  ['Jewellery type', p.category],
+                  ['Metal', p.metal],
+                  ['Total weight', grams(p.gross)],
+                  ['Purity', p.purity + '‰'],
+                  ['Acquisition cost', INR(p.cost, true)],
+                  ['Status', p.status],
+                ]}
+              />
+
+              <Table
+                rows={itemRows.filter(
+                  r => stockGroupKey(r) === p.id
+                )}
+                columns={[
+                  formattedDate('Added on', 'created_at'),
+                  weight('Weight', 'gross'),
+                  money('Acquisition cost', 'cost'),
+                  status,
+                ]}
+                action={itemDetails}
+              />
+            </>
+          )}
+
           {p && form.kind === 'item' && (
             <div className="item-details">
               <ProductPhoto item={p} />
