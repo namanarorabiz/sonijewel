@@ -18,6 +18,7 @@ export const CATEGORIES = [
   'Rings',
   'Earrings',
   'Necklaces',
+  'Tops',
   'Chains',
   'Bangles',
   'Bracelets',
@@ -126,6 +127,7 @@ type MetalLine = {
   fine: number
   party: string | null
 }
+
 export const settingsDefaults = {
   name: "Soni Jewel's",
   address: '24 Johari Bazaar, Jaipur, Rajasthan',
@@ -138,7 +140,13 @@ export const settingsDefaults = {
   logo: '',
   owner: 'Owner',
   backupHour: '',
+  email: '',
+  bankName: '',
+  bankAccount: '',
+  bankIfsc: '',
+  bankBranch: '',
 }
+
 export async function settings(db: D1Database) {
   const rows = (
     await db
@@ -283,6 +291,7 @@ export async function post(db: D1Database, payload: unknown) {
         after,
       ),
     )
+  
   const mustParty = async (kind?: string) => {
     const row = required(
       await one<{
@@ -291,9 +300,11 @@ export async function post(db: D1Database, payload: unknown) {
         name: string
         gstin: string
         address: string
+        phone: string
+        email: string
       }>(
         db,
-        'SELECT id,type,name,gstin,address FROM parties WHERE id=?',
+        'SELECT id,type,name,gstin,address,phone,email FROM parties WHERE id=?',
         party ?? '',
       ),
       'Select a party',
@@ -301,6 +312,7 @@ export async function post(db: D1Database, payload: unknown) {
     if (kind && row.type !== kind) throw new Error('Select a ' + kind)
     return row
   }
+
   const lotAt = async (
     kind: string,
     p: number,
@@ -390,8 +402,7 @@ export async function post(db: D1Database, payload: unknown) {
         key,
         sku,
         text('barcode') ? text('barcode') + suffix : sku,
-        name,
-        z.enum(CATEGORIES).parse(text('category', 'Rings')),
+        z.string().trim().min(1).max(80).parse(text('category', 'Other jewellery')),
         itemMetal,
         purity,
         gross,
