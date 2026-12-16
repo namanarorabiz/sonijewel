@@ -1360,8 +1360,14 @@ amount = taxable + taxes.total
     )
     const fine = fineWeight(weight('gross'), 0, 0, lot.purity)
     amount = weightedCost(lot.cost, lot.fine, fine)
-    description = z.string().min(2).parse(description)
-    const expected = z.iso.date().parse(text('expected'))
+    
+    description = z.string().min(2).parse(
+      description || lot.metal + ' issued to karigar'
+    )
+    const expected = z.iso.date().parse(
+      text('expected') || date
+    )
+
     changeLot(lot, -fine, -amount)
     writes.push(
       q(
