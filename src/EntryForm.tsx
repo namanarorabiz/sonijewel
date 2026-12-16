@@ -91,8 +91,8 @@ const labels: Record<string, string> = {
   drawings: 'Owner drawings',
   transfer: 'Transfer between accounts',
   'metal-settlement': 'Metal settlement',
-  'job-issue': 'Issue metal to karigar',
-  'job-receive': 'Receive manufactured jewellery',
+    'job-issue': 'Give metal to karigar',
+  'job-receive': 'Receive metal from karigar',
   order: 'Create customer order',
   'order-status': 'Update customer order',
   adjustment: 'Adjust jewellery status',
@@ -335,6 +335,8 @@ export default function EntryForm({
       
       amount('discount', 'Invoice discount (₹)'),
       ...taxFields,
+            field('transport', 'Transport'),
+      field('grNo', 'GR number'),
       drop(
         'exchange',
         'Exchange credit',
@@ -446,27 +448,38 @@ export default function EntryForm({
       weight('gross', 'Weight given (g)'),
     ],
 
+    
     'job-receive': [
       drop(
         'job',
-        'Open job',
+        'Metal previously given',
         data.jobs
-          .filter((r) => r.party_id === party && r.status === 'Open')
-          .map((r) => [str(r.id), str(r.name) + ' · ' + grams(r.fine)]),
+          .filter((r) =>
+            r.party_id === party &&
+            r.status === 'Open'
+          )
+          .map((r) => [
+            str(r.id),
+            str(r.metal) + ' · Pending ' +
+            grams(r.fine) + ' fine',
+          ]),
         true,
       ),
-      field('name', 'Finished jewellery name'),
-      purity,
-      gross,
-      weight('stone', 'Stone weight (g)'),
-      weight('deductions', 'Other deductions (g)'),
-      weight('returned', 'Unused fine metal returned (g)'),
-      weight('waste', 'Approved fine wastage (g)'),
-      amount('labour', 'Labour charges (₹)'),
+      weight('returned', 'Metal received (fine g)'),
+      weight('gross', 'Finished jewellery weight (g), if any'),
+      ...(Number(fields.gross || 0) > 0
+        ? [
+            field('category', 'Jewellery type', 'text', true),
+            purity,
+            weight('stone', 'Stone weight (g)'),
+            weight('deductions', 'Other deductions (g)'),
+          ]
+        : []),
+      amount('labour', 'Labour charges (₹), if any'),
       paid,
       method,
-      ...fullItem,
     ],
+
     order: [
       field('name', 'Design / order description', 'text', true),
       metal,
@@ -735,6 +748,18 @@ export default function EntryForm({
       const values: Record<string, string | string[]> = {
         ...fields,
       }
+      
+      if (
+        kind === 'stock' ||
+        (kind === 'job-receive' && Number(fields.gross || 0) > 0)
+      ) {
+        values.name = fields.category || 'Other jewellery'
+      }
+
+      if (kind === 'job-issue') {
+        delete values.expected
+      }
+
 
       if (kind === 'sale' || kind === 'purchase') {
         if (!draft) {
