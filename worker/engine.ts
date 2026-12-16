@@ -402,6 +402,7 @@ export async function post(db: D1Database, payload: unknown) {
         key,
         sku,
         text('barcode') ? text('barcode') + suffix : sku,
+        name,
         z.string().trim().min(1).max(80).parse(text('category', 'Other jewellery')),
         itemMetal,
         purity,
