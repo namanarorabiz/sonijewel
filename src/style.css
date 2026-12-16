@@ -1912,3 +1912,274 @@ tbody tr:hover {
   font-weight: 700;
   margin-left: 6px;
 }
+/* TRADITIONAL SONI JEWELS INVOICE */
+
+.invoice.traditional-invoice {
+  background: #ffffff;
+  color: #111111;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12px;
+  max-width: 210mm;
+  margin: 0 auto;
+  padding: 20px;
+  border-radius: 0;
+  box-sizing: border-box;
+}
+
+.traditional-invoice h1,
+.traditional-invoice h3,
+.traditional-invoice p,
+.traditional-invoice strong {
+  color: #111111;
+}
+
+.bill-header {
+  text-align: center;
+  padding: 8px 0 14px;
+  border-bottom: 1.5px solid #111;
+}
+
+.bill-header h3 {
+  font-family: Arial, sans-serif;
+  font-size: 14px;
+  text-decoration: underline;
+  margin: 0 0 8px;
+}
+
+.bill-header h1 {
+  font-family: Arial, sans-serif;
+  font-weight: 900;
+  font-size: 30px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin: 8px 0 4px;
+}
+
+.bill-header > div {
+  line-height: 1.6;
+}
+
+.bill-logo {
+  display: block;
+  max-height: 50px;
+  max-width: 140px;
+  object-fit: contain;
+  margin: 5px auto;
+}
+
+.bill-reference {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bill-parties {
+  display: grid;
+  grid-template-columns: 55% 45%;
+  margin: 12px 0 20px;
+}
+
+.bill-parties > div {
+  padding: 3px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bill-parties > div:first-child {
+  border-right: 1px solid #111;
+}
+
+.bill-parties p {
+  border-bottom: 1px dotted #777;
+  padding: 6px 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bill-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.bill-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  border: 1.5px solid #111;
+  font-size: 12px;
+}
+
+.bill-table th,
+.bill-table td {
+  background: #fff;
+  color: #111;
+  border: 1px solid #111;
+  padding: 7px 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bill-table thead th {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.bill-item td {
+  vertical-align: top;
+  border-top: 0;
+  border-bottom: 0;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.bill-item td:first-child,
+.bill-item td:nth-child(3),
+.bill-item td:nth-child(4) {
+  text-align: center;
+}
+
+.bill-table .bill-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bill-filler td {
+  height: 180px;
+  border-top: 0;
+}
+
+.bill-summary th {
+  text-align: left;
+  font-weight: 700;
+}
+
+.bill-grand-total th,
+.bill-grand-total .bill-number {
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.bill-words,
+.bill-bank {
+  text-align: left;
+  vertical-align: top;
+  line-height: 1.6;
+}
+
+.bill-words p,
+.bill-bank p {
+  margin: 5px 0;
+  font-size: 11px;
+}
+
+.bill-settlement {
+  margin: 10px 0 10px auto;
+  max-width: 330px;
+  font-size: 11px;
+}
+
+.bill-settlement > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.bill-footer {
+  display: grid;
+  grid-template-columns: 42% 28% 30%;
+  gap: 0;
+  margin-top: 20px;
+  font-size: 11px;
+  align-items: end;
+  break-inside: avoid;
+}
+
+.bill-footer p {
+  white-space: pre-line;
+  line-height: 1.6;
+}
+
+.bill-footer > div:last-child {
+  text-align: right;
+}
+
+.bill-signature {
+  padding-top: 8px;
+  margin: 45px 8px 0;
+  border-top: 1px solid #111;
+  text-align: center;
+  font-weight: 600;
+}
+
+@media screen and (max-width: 600px) {
+  .invoice.traditional-invoice {
+    padding: 10px;
+  }
+
+  .bill-header h1 {
+    font-size: 24px;
+  }
+
+  .bill-parties p {
+    font-size: 10px;
+  }
+
+  .bill-reference {
+    font-size: 9px;
+  }
+
+  .bill-footer {
+    font-size: 9px;
+  }
+}
+
+@media print {
+  .invoice.traditional-invoice {
+    width: 100%;
+    max-width: 190mm;
+    padding: 0;
+    border: 0;
+    margin: 0 auto;
+    box-shadow: none;
+    color: #000;
+    background: #fff;
+    font-size: 10pt;
+  }
+
+  .traditional-invoice .bill-table-wrap {
+    overflow: visible;
+  }
+
+  .traditional-invoice .bill-table {
+    min-width: 0;
+  }
+
+  .traditional-invoice .bill-table th,
+  .traditional-invoice .bill-table td {
+    border-color: #000;
+    font-size: 9pt;
+  }
+
+  .traditional-invoice .bill-filler td {
+    height: 45mm;
+  }
+
+  .traditional-invoice thead {
+    display: table-header-group;
+  }
+
+  .traditional-invoice tr {
+    break-inside: avoid;
+  }
+
+  .traditional-invoice .bill-footer {
+    break-inside: avoid;
+  }
+}
