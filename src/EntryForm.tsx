@@ -391,12 +391,15 @@ export default function EntryForm({
       paid,
       method,
     ],
+    
     stock: [
-      name,
-      ...geometry,
-      amount('cost', 'Opening acquisition cost (₹)'),
-      ...fullItem,
+      metal,
+      field('category', 'Jewellery type', 'text', true),
+      field('gross', 'Total weight (g)', 'weight', true),
+      purity,
+      amount('cost', 'Total acquisition cost (₹)'),
     ],
+
     receipt: moneyFields,
     payment: moneyFields,
     income: moneyFields,
@@ -420,28 +423,29 @@ export default function EntryForm({
         opts(['raw', 'old', 'scrap', 'returned']),
       ),
     ],
+    
     'job-issue': [
-      field('name', 'Expected finished product', 'text', true),
+      metal,
       drop(
         'lot',
-        'Stock lot',
+        'Available metal stock',
         data.lots
-          .filter((r) => r.grade !== 'order-advance')
+          .filter((r) =>
+            r.grade !== 'order-advance' &&
+            r.metal === fields.metal &&
+            num(r.fine) > 0
+          )
           .map((r) => [
             str(r.id),
-            str(r.metal) +
-              ' ' +
-              r.purity +
-              '‰ · ' +
-              r.grade +
-              ' · ' +
-              grams(r.fine),
+            str(r.metal) + ' · ' +
+            r.purity + '‰ · ' +
+            grams(r.fine) + ' fine',
           ]),
         true,
       ),
-      gross,
-      field('expected', 'Expected completion', 'date', true),
+      weight('gross', 'Weight given (g)'),
     ],
+
     'job-receive': [
       drop(
         'job',
@@ -988,7 +992,29 @@ export default function EntryForm({
       <div className="form-grid">
         {spec[kind]?.map(({ key, label, type, options, required }) => (
           <Field key={key} label={label}>
-            {options ? (
+            
+            {key === 'category' ? (
+              <>
+                <input
+                  list="jewellery-types"
+                  value={fields[key] || ''}
+                  maxLength={80}
+                  required
+                  placeholder="Select or enter new jewellery type"
+                  onChange={(e) => set(key, e.target.value)}
+                />
+                <datalist id="jewellery-types">
+                  {[...new Set([
+                    ...FIELD_CATEGORIES,
+                    'Tops',
+                    ...data.items.map((r) => str(r.category))
+                  ])].filter(Boolean).sort().map((v) => (
+                    <option key={v} value={v} />
+                  ))}
+                </datalist>
+              </>
+            ) : options ? (
+
               <Select
                 required={required}
                 value={fields[key] || ''}
