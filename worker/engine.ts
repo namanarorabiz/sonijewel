@@ -835,23 +835,210 @@ export async function post(db: D1Database, payload: unknown) {
   } else if (type === 'sale') {
 
     const customer = await mustParty('customer')
-    const ids = z.array(reference).min(1).max(40).parse(f.items)
-    if (new Set(ids).size !== ids.length)
-      throw new Error('Remove duplicate jewellery')
-    const rows = await all<Item>(
-      db,
-      'SELECT * FROM jewellery WHERE id IN (' +
-        ids.map(() => '?').join(',') +
-        ')',
-      ...ids,
-    )
-    if (
-      rows.length !== ids.length ||
-      rows.some((item) => item.status !== 'Available')
-    )
-      throw new Error(
-        'An item is sold or unavailable. Refresh stock and try again.',
+    
+    const groupedSale = f.stockLines !== undefined
+    const rows: Item[] = []
+    type StockBalance = Pick<
+      Item,
+      'gross' | 'stone' | 'deductions' |
+      'fine' | 'cost' | 'price'
+    >
+
+    const partialSales: Record<
+      string,
+      { before: StockBalance; after: StockBalance }
+    > = {}
+
+    if (groupedSale) {
+      const groups = z.array(z.string().max(120))
+        .min(1).max(40).parse(f.stockLines)
+
+      const seen = new Set<string>()
+
+      for (const group of groups) {
+        const [metalText, purityText, weightText, ...parts] =
+          group.split('|')
+
+        const kind = z.enum(METALS).parse(metalText)
+        const category = z.string().trim().min(1).max(80)
+          .parse(parts.join('|'))
+
+        const groupPurity = z.coerce.number()
+          .int().min(1).max(1000).parse(purityText)
+
+        const requested = positive(
+          grams(weightText),
+          'Enter sale weight'
+        )
+
+        const groupKey = JSON.stringify([
+          kind, groupPurity, category
+        ])
+
+        if (seen.has(groupKey))
+          throw new Error('Combine duplicate jewellery types')
+
+        seen.add(groupKey)
+
+        const stock = await all<Item>(
+          db,
+          `SELECT * FROM jewellery
+           WHERE metal=? AND purity=? AND category=?
+           AND status='Available'
+           ORDER BY created_at,id`,
+          kind, groupPurity, category
+        )
+
+        const available = stock.reduce(
+          (sum, item) => sum + item.gross, 0
+        )
+
+        if (requested > available)
+          throw new Error(
+            'Insufficient stock for ' + category
+          )
+
+        let remaining = requested
+
+        const combined: Item = {
+          ...stock[0],
+          name: category,
+          sku: '',
+          huid: '',
+          gross: 0,
+          stone: 0,
+          deductions: 0,
+          fine: 0,
+          cost: 0,
+          price: 0,
+        }
+
+        for (const item of stock) {
+          if (!remaining) break
+
+          const take = Math.min(remaining, item.gross)
+
+          const stone = proportion(
+            item.stone, take, item.gross
+          )
+          const deductions = proportion(
+            item.deductions, take, item.gross
+          )
+          const fine = proportion(
+            item.fine, take, item.gross
+          )
+
+          if (!fine || take <= stone + deductions)
+            throw new Error('Check sale weight and purity')
+
+          const cost = proportion(
+            item.cost, fine, item.fine
+          )
+          const price = proportion(
+            item.price, fine, item.fine
+          )
+
+          if (take === item.gross) {
+            updateItem(item, 'Sold', -fine, -cost)
+          } else {
+            const before = {
+              gross: item.gross,
+              stone: item.stone,
+              deductions: item.deductions,
+              fine: item.fine,
+              cost: item.cost,
+              price: item.price,
+            }
+
+            const after = {
+              gross: item.gross - take,
+              stone: item.stone - stone,
+              deductions: item.deductions - deductions,
+              fine: item.fine - fine,
+              cost: item.cost - cost,
+              price: item.price - price,
+            }
+
+            if (
+              after.fine <= 0 ||
+              after.gross <= after.stone + after.deductions
+            )
+              throw new Error('Remaining weight is too small')
+
+            guard(
+              `SELECT 1 FROM jewellery
+               WHERE id=? AND status='Available'
+               AND gross=? AND stone=? AND deductions=?
+               AND fine=? AND cost=? AND price=?`,
+              item.id,
+              before.gross,
+              before.stone,
+              before.deductions,
+              before.fine,
+              before.cost,
+              before.price
+            )
+
+            writes.push(q(
+              `UPDATE jewellery SET
+               gross=?,stone=?,deductions=?,
+               fine=?,cost=?,price=?
+               WHERE id=?`,
+              after.gross,
+              after.stone,
+              after.deductions,
+              after.fine,
+              after.cost,
+              after.price,
+              item.id
+            ))
+
+            move(
+              item.id, null, null,
+              -fine, -cost,
+              'Available', 'Available'
+            )
+
+            partialSales[item.id] = { before, after }
+          }
+
+          combined.gross += take
+          combined.stone += stone
+          combined.deductions += deductions
+          combined.fine += fine
+          combined.cost += cost
+          combined.price += price
+
+          remaining -= take
+        }
+
+        rows.push(combined)
+      }
+    } else {
+      const ids = z.array(reference)
+        .min(1).max(40).parse(f.items)
+
+      if (new Set(ids).size !== ids.length)
+        throw new Error('Remove duplicate jewellery')
+
+      const selected = await all<Item>(
+        db,
+        'SELECT * FROM jewellery WHERE id IN (' +
+          ids.map(() => '?').join(',') + ')',
+        ...ids
       )
+
+      if (
+        selected.length !== ids.length ||
+        selected.some(item => item.status !== 'Available')
+      )
+        throw new Error(
+          'An item is sold or unavailable. Refresh stock and try again.'
+        )
+
+      rows.push(...selected)
+    }
+
     const config = await settings(db)
     const rate = value('rate'),
       silverRate = value('silverRate'),
