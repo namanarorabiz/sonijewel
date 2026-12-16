@@ -429,10 +429,21 @@ export async function post(db: D1Database, payload: unknown) {
     cost: number,
   ) => {
     guard(
-      'SELECT 1 FROM jewellery WHERE id=? AND status=?',
+      
+      `SELECT 1 FROM jewellery
+       WHERE id=? AND status=?
+       AND gross=? AND stone=? AND deductions=?
+       AND fine=? AND cost=? AND price=?`,
       item.id,
       item.status,
+      item.gross,
+      item.stone,
+      item.deductions,
+      item.fine,
+      item.cost,
+      item.price,
     )
+
     writes.push(q('UPDATE jewellery SET status=? WHERE id=?', status, item.id))
     move(item.id, null, null, fine, cost, item.status, status)
   }
@@ -1067,7 +1078,8 @@ export async function post(db: D1Database, payload: unknown) {
           : basis === 'percent'
             ? proportion(metalValue, making, 10000)
             : making
-      updateItem(item, 'Sold', -item.fine, -item.cost)
+      if (!groupedSale)
+  updateItem(item, 'Sold', -item.fine, -item.cost)
       ml(item.metal, 'finished', -item.fine)
       ml(item.metal, 'external', item.fine)
       return {
@@ -1203,7 +1215,8 @@ amount = taxable + taxes.total
     pair('cogs', 'finished', cost)
     saved = {
   ...saved,
-  items,
+    items,
+  partialSales,
         pricingBasis: 'net',
   taxable,
   taxes,
@@ -1820,16 +1833,57 @@ export async function reverse(db: D1Database, id: string, reason: string) {
       value,
       id,
     )
+    
     if (item) {
-      guard('SELECT 1 FROM jewellery WHERE id=? AND status=?', item, after)
-      writes.push(
-        q(
+      const partial = data.partialSales?.[item]
+
+      if (partial) {
+        const previous = partial.before
+        const current = partial.after
+
+        guard(
+          `SELECT 1 FROM jewellery
+           WHERE id=? AND status=?
+           AND gross=? AND stone=? AND deductions=?
+           AND fine=? AND cost=? AND price=?`,
+          item,
+          after,
+          current.gross,
+          current.stone,
+          current.deductions,
+          current.fine,
+          current.cost,
+          current.price
+        )
+
+        writes.push(q(
+          `UPDATE jewellery SET
+           gross=?,stone=?,deductions=?,
+           fine=?,cost=?,price=?,status=?
+           WHERE id=?`,
+          previous.gross,
+          previous.stone,
+          previous.deductions,
+          previous.fine,
+          previous.cost,
+          previous.price,
+          before,
+          item
+        ))
+      } else {
+        guard(
+          'SELECT 1 FROM jewellery WHERE id=? AND status=?',
+          item, after
+        )
+
+        writes.push(q(
           'UPDATE jewellery SET status=? WHERE id=?',
           before ?? 'Reversed',
-          item,
-        ),
-      )
+          item
+        ))
+      }
     }
+
     if (lot)
       writes.push(
         q(
