@@ -414,7 +414,7 @@ export default function EntryForm({
       field('category', 'Jewellery type', 'text', true),
       field('gross', 'Total weight (g)', 'weight', true),
       purity,
-      amount('cost', 'Total acquisition cost (₹)'),
+      field('cost', 'Total acquisition cost (₹)', 'money', true),
     ],
 
     receipt: moneyFields,
