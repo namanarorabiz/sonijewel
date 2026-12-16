@@ -171,14 +171,34 @@ export default function EntryForm({
   const [error, setError] = useState('')
   const requestId = useRef(entry.draftId || crypto.randomUUID())
   const photoUrl = useRef(entry.fields?.photo || '')
+  
   const set = (key: string, value: string) =>
-    setFields((prev) => ({
-      ...prev,
-      [key]: value,
-      ...(key === 'metal'
-        ? { purity: value === 'Silver' ? '925' : '916' }
-        : {}),
-    }))
+    setFields((prev) => {
+      const next = { ...prev, [key]: value }
+
+      if (key === 'metal') {
+        next.purity = value === 'Silver' ? '925' : '916'
+
+        if (kind === 'job-issue') {
+          next.lot = ''
+        }
+      }
+
+      if (key === 'job' && kind === 'job-receive') {
+        const job = data.jobs.find(
+          r => str(r.id) === value
+        )
+
+        if (job) {
+          next.metal = str(job.metal)
+          next.purity =
+            job.metal === 'Silver' ? '925' : '916'
+        }
+      }
+
+      return next
+    })
+
   const partyKinds: Record<string, string[]> = {
     sale: ['customer'],
     exchange: ['customer'],
@@ -490,6 +510,7 @@ export default function EntryForm({
             weight('deductions', 'Other deductions (g)'),
           ]
         : []),
+            weight('waste', 'Approved fine wastage (g), if any'),
       amount('labour', 'Labour charges (₹), if any'),
       paid,
       method,
