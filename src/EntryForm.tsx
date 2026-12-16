@@ -151,6 +151,21 @@ export default function EntryForm({
   const [postedDate, setDate] = useState(entry.date || day())
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<string[]>(entry.items || [])
+  
+  const legacySale =
+    Boolean(entry.items?.length) &&
+    !Array.isArray(entry.fields?.stockLines)
+
+  const [stockLines, setStockLines] = useState<string[]>(
+    Array.isArray(entry.fields?.stockLines)
+      ? entry.fields.stockLines.map(String)
+      : []
+  )
+
+  const [saleMetal, setSaleMetal] = useState('Gold')
+  const [saleGroup, setSaleGroup] = useState('')
+  const [saleWeight, setSaleWeight] = useState('')
+
   const [photo, setPhoto] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -591,10 +606,112 @@ export default function EntryForm({
       weight('silver', 'Fine silver balance (g)'),
     ],
   }
-  const available = data.items.filter((r) => r.status === 'Available')
-  const current = selected
-    .map((id) => available.find((r) => r.id === id))
-    .filter((r): r is Row => !!r)
+  
+  const available = data.items.filter(
+    r => r.status === 'Available'
+  )
+
+  const groupMap = new Map<string, {
+    key: string
+    metal: string
+    category: string
+    purity: string
+    gross: number
+    rows: Row[]
+  }>()
+
+  for (const row of available) {
+    const m = str(row.metal)
+    const c = str(row.category)
+    const p = str(row.purity)
+    const key = [m, p, c].join('|')
+
+    const group = groupMap.get(key) || {
+      key,
+      metal: m,
+      category: c,
+      purity: p,
+      gross: 0,
+      rows: [],
+    }
+
+    group.gross += num(row.gross)
+    group.rows.push(row)
+    groupMap.set(key, group)
+  }
+
+  const groups = [...groupMap.values()].sort(
+    (a, b) => a.category.localeCompare(b.category)
+  )
+
+  const groupedCurrent: Row[] = []
+
+  for (const line of stockLines) {
+    const [m, p, w, ...c] = line.split('|')
+    const key = [m, p, c.join('|')].join('|')
+    const group = groupMap.get(key)
+    let remaining = Math.round(Number(w) * 1000)
+
+    if (
+      !group ||
+      !Number.isSafeInteger(remaining) ||
+      remaining <= 0 ||
+      remaining > group.gross
+    ) continue
+
+    const combined = {
+      id: key,
+      name: group.category,
+      metal: m,
+      purity: Number(p),
+      gross: 0,
+      stone: 0,
+      deductions: 0,
+      fine: 0,
+      price: 0,
+    }
+
+    const fifo = [...group.rows].sort((a, b) => {
+      const ak = str(a.created_at) + '|' + str(a.id)
+      const bk = str(b.created_at) + '|' + str(b.id)
+      return ak < bk ? -1 : ak > bk ? 1 : 0
+    })
+
+    for (const row of fifo) {
+      if (!remaining) break
+
+      const g = num(row.gross)
+      const take = Math.min(remaining, g)
+      if (g <= 0 || num(row.fine) <= 0) continue
+
+      const fineTaken = Math.round(
+        num(row.fine) * take / g
+      )
+
+      combined.gross += take
+      combined.stone += Math.round(
+        num(row.stone) * take / g
+      )
+      combined.deductions += Math.round(
+        num(row.deductions) * take / g
+      )
+      combined.fine += fineTaken
+      combined.price += Math.round(
+        num(row.price) * fineTaken / num(row.fine)
+      )
+
+      remaining -= take
+    }
+
+    if (!remaining) groupedCurrent.push(combined)
+  }
+
+  const current = legacySale
+    ? selected
+        .map(id => available.find(r => r.id === id))
+        .filter((r): r is Row => !!r)
+    : groupedCurrent
+
   const options = available
     .filter(
       (r) =>
@@ -742,8 +859,19 @@ export default function EntryForm({
     setError('')
     setBusy(true)
     try {
-      if (kind === 'sale' && !draft && !selected.length)
-        throw new Error('Add at least one item to the invoice')
+      
+      if (kind === 'sale' && !draft) {
+        const count = legacySale
+          ? selected.length
+          : stockLines.length
+
+        if (!count)
+          throw new Error('Add at least one item to the invoice')
+
+        if (current.length !== count)
+          throw new Error('Stock changed. Check invoice weights')
+      }
+
       
       const values: Record<string, string | string[]> = {
         ...fields,
@@ -835,7 +963,17 @@ export default function EntryForm({
       if (photo && !photoUrl.current)
         photoUrl.current = (await api<{ url: string }>('photo', photo)).url
       if (photoUrl.current) values.photo = photoUrl.current
-      if (kind === 'sale') values.items = selected
+      
+      if (kind === 'sale') {
+        if (legacySale) {
+          values.items = selected
+          delete values.stockLines
+        } else {
+          values.stockLines = stockLines
+          delete values.items
+        }
+      }
+
       const result = await api<{ id: string }>(
         draft ? 'drafts' : 'transactions',
         {
@@ -959,7 +1097,7 @@ export default function EntryForm({
           )}
         </div>
       )}
-      {kind === 'sale' && (
+            {kind === 'sale' && legacySale && (
         <div className="sale-picker">
           <div className="inline-head">
             <strong>Items on invoice</strong>
@@ -1014,6 +1152,121 @@ export default function EntryForm({
           </div>
         </div>
       )}
+      
+      {kind === 'sale' && !legacySale && (
+        <div className="sale-picker">
+          <div className="inline-head">
+            <strong>Items on invoice</strong>
+            <span>{stockLines.length} selected</span>
+          </div>
+
+          {stockLines.map((line) => {
+            const [m, p, w, ...c] = line.split('|')
+            return (
+              <div className="chosen-item" key={line}>
+                <div>
+                  <strong>{m} · {c.join('|')}</strong>
+                  <small>{p}‰ · {w} g</small>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Remove jewellery"
+                  onClick={() => setStockLines(
+                    prev => prev.filter(v => v !== line)
+                  )}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            )
+          })}
+
+          <div className="form-grid">
+            <Field label="Metal">
+              <Select
+                value={saleMetal}
+                onChange={e => {
+                  setSaleMetal(e.target.value)
+                  setSaleGroup('')
+                }}
+              >
+                <option>Gold</option>
+                <option>Silver</option>
+              </Select>
+            </Field>
+
+            <Field label="Jewellery type">
+              <Select
+                value={saleGroup}
+                onChange={e => setSaleGroup(e.target.value)}
+              >
+                <option value="">Select jewellery</option>
+                {groups.filter(g => g.metal === saleMetal)
+                  .map(g => (
+                    <option key={g.key} value={g.key}>
+                      {g.category} · {g.purity}‰ · {grams(g.gross)}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+
+            <Field label="Weight to sell (g)">
+              <input
+                inputMode="decimal"
+                value={saleWeight}
+                placeholder="Enter weight"
+                onChange={e => setSaleWeight(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => {
+              const group = groups.find(g => g.key === saleGroup)
+              const w = Number(saleWeight)
+
+              if (
+                !group ||
+                !/^\d{1,11}(\.\d{1,3})?$/.test(saleWeight) ||
+                w <= 0 ||
+                Math.round(w * 1000) > group.gross
+              ) {
+                setError('Select jewellery and enter available weight')
+                return
+              }
+
+              const duplicate = stockLines.some(line => {
+                const [m, p, , ...c] = line.split('|')
+                return [m, p, c.join('|')].join('|') === group.key
+              })
+
+              if (duplicate) {
+                setError('Remove the existing line and enter combined weight')
+                return
+              }
+
+              if (stockLines.length >= 40) {
+                setError('Maximum 40 invoice lines')
+                return
+              }
+
+              setStockLines(prev => [
+                ...prev,
+                [group.metal, group.purity, saleWeight,
+                  group.category].join('|')
+              ])
+              setSaleWeight('')
+              setError('')
+            }}
+          >
+            Add to invoice
+          </button>
+        </div>
+      )}
+
       <div className="form-grid">
         {spec[kind]?.map(({ key, label, type, options, required }) => (
           <Field key={key} label={label}>
