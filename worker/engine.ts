@@ -499,6 +499,11 @@ export async function post(db: D1Database, payload: unknown) {
         purity,
       ) * quantity
 
+    if (type === 'stock' && !text('cost')) {
+      throw new Error('Enter the total acquisition cost')
+    }
+
+
     const baseCost =
       type === 'stock'
         ? value('cost')
