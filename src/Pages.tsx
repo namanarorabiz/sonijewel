@@ -291,7 +291,7 @@ export default function Pages({
   to,
 }: Props) {
   const [q, setQ] = useState(initialSearch),
-    [layout, setLayout] = useState('Gallery'),
+    [layout, setLayout] = useState('Table'),
     [category, setCategory] = useState(''),
     [purity, setPurity] = useState(''),
     [filterStatus, setFilterStatus] = useState(''),
@@ -500,6 +500,42 @@ export default function Pages({
     [currentInventory, q, category, purity, filterStatus, sort],
   )
   
+  const stockGroupKey = (r: Row) =>
+    JSON.stringify([
+      r.metal,
+      r.category,
+      r.purity,
+      r.status,
+    ])
+
+  const stockGroups = new Map<string, Row>()
+
+  for (const row of itemRows) {
+    const key = stockGroupKey(row)
+
+    const group = stockGroups.get(key) || {
+      id: key,
+      name: row.category,
+      category: row.category,
+      metal: row.metal,
+      purity: row.purity,
+      status: row.status,
+      gross: 0,
+      fine: 0,
+      cost: 0,
+      price: 0,
+    }
+
+    group.gross = num(group.gross) + num(row.gross)
+    group.fine = num(group.fine) + num(row.fine)
+    group.cost = num(group.cost) + num(row.cost)
+    group.price = num(group.price) + num(row.price)
+
+    stockGroups.set(key, group)
+  }
+
+  const groupedInventory = [...stockGroups.values()]
+
   const getParty = async (row: Row) => {
     setStatement([])
     setStatementReady('')
@@ -788,7 +824,15 @@ export default function Pages({
     caption = 'Positive balances are receivable. Negative balances are payable.'
   } else if (page === 'Manufacturing jobs') {
     rows = data.jobs
-    columns = jobCols
+    
+    columns = [
+      ['Karigar', 'karigar'],
+      ['Metal', 'metal'],
+      formattedDate('Date recorded', 'created_at'),
+      weight('Pending fine weight', 'fine'),
+      status,
+    ]
+
     action = (r) => setForm({ kind: 'job', row: r })
     caption = 'Metal issued, work in progress and outstanding reconciliation'
   } else if (page === 'Customer orders') {
@@ -1144,9 +1188,10 @@ export default function Pages({
       ? 12
       : 25
 
+  
   const showing = paginated
     ? filtered
-    : (inventory ? itemRows : filtered).slice(
+    : (inventory ? groupedInventory : filtered).slice(
         pageNo * rowLimit,
         (pageNo + 1) * rowLimit,
       )
@@ -1154,8 +1199,9 @@ export default function Pages({
   const total = paginated
     ? taxCurrent?.totalCount ?? 0
     : inventory
-      ? itemRows.length
+      ? groupedInventory.length
       : filtered.length
+
 
   
   const exportRows = async () => {
@@ -1376,7 +1422,7 @@ export default function Pages({
         <input
           aria-label="Search records"
           placeholder={
-            inventory ? 'Search name, SKU or barcode' : 'Search records'
+            inventory ? 'Search jewellery type' : 'Search records'
           }
           value={q}
           onChange={(e) => {
@@ -1397,7 +1443,13 @@ export default function Pages({
               }}
             >
               <option value="">All categories</option>
-              {FIELD_CATEGORIES.map((c) => (
+              
+              {[...new Set([
+                ...FIELD_CATEGORIES,
+                'Tops',
+                ...currentInventory.map(r => str(r.category))
+              ])].filter(Boolean).sort().map((c) => (
+
                 <option key={c}>{c}</option>
               ))}
             </Select>
@@ -1562,7 +1614,16 @@ export default function Pages({
   ) : page === 'Customer orders' ? (
     create('New order', () => open({ kind: 'order' }))
   ) : page === 'Manufacturing jobs' ? (
-    create('Issue metal', () => open({ kind: 'job-issue' }))
+    
+    <div className="button-row">
+      {create('Give metal', () =>
+        open({ kind: 'job-issue' })
+      )}
+      {create('Receive metal', () =>
+        open({ kind: 'job-receive' })
+      )}
+    </div>
+
   ) : page === 'Backup and restore' ? (
     <button
       className="button primary"
@@ -1583,7 +1644,7 @@ export default function Pages({
         title={page}
         caption={
           inventory
-            ? 'Browse and manage individually tracked jewellery'
+            ? 'Manage jewellery stock by metal, type and weight'
             : caption
         }
       >
@@ -1774,6 +1835,13 @@ export default function Pages({
                 ['Owner display name', 'owner'],
                 ['Address', 'address'],
                 ['Phone', 'phone'],
+            
+                ['Email address', 'email'],
+                ['Bank name', 'bankName'],
+                ['Bank account number', 'bankAccount'],
+                ['IFSC code', 'bankIfsc'],
+                ['Bank branch', 'bankBranch'],
+
                 ['GSTIN', 'gstin'],
                 ['GST state code', 'state'],
                 ['Default GST (%)', 'gst'],
@@ -1817,20 +1885,17 @@ export default function Pages({
                   <button
                     className="product-card"
                     key={r.id}
-                    onClick={() => itemDetails(r)}
+                    
+                    onClick={() =>
+                      setForm({ kind: 'stock-group', row: r })
+                    }
                   >
-                    <div className="product-image">
-                      <ProductPhoto item={r} />
-                      <Badge value={r.status} />
-                    </div>
                     <div className="product-info">
-                      <small>
-                        {r.sku} · {r.metal} {r.purity}‰
-                      </small>
-                      <strong>{r.name}</strong>
+                      <small>{r.metal} · {r.purity}‰</small>
+                      <strong>{r.category}</strong>
                       <div>
-                        <span>{grams(r.fine)} fine</span>
-                        <b>{INR(r.price)}</b>
+                        <span>{grams(r.gross)}</span>
+                        <Badge value={r.status} />
                       </div>
                     </div>
                   </button>
@@ -1842,8 +1907,17 @@ export default function Pages({
           ) : (
             <Table
               rows={showing}
-              columns={inventory ? inventoryCols : columns}
-              action={inventory ? itemDetails : action}
+              columns={inventory ? [
+                ['Jewellery type', 'category'],
+                ['Metal', 'metal'],
+                ['Purity', 'purity', v => v + '‰'],
+                weight('Total weight', 'gross'),
+                status,
+              ] : columns}
+              action={inventory
+                ? r => setForm({ kind: 'stock-group', row: r })
+                : action}
+
             />
           )}
           {total > 0 && (
@@ -1998,8 +2072,6 @@ export default function Pages({
               <ProductPhoto item={p} />
               <dl>
                 {[
-                  ['SKU', p.sku],
-                  ['Barcode', p.barcode],
                   ['Category', p.category],
                   ['Metal and purity', p.metal + ' ' + p.purity + '‰'],
                   ['Gross', grams(p.gross)],
@@ -2160,10 +2232,10 @@ export default function Pages({
             <>
               <GridStats
                 items={[
-                  ['Karigar', p.karigar],
-                  ['Fine outstanding', grams(p.fine)],
-                  ['WIP cost', INR(p.cost, true)],
-                  ['Expected', date(p.expected)],
+                                    ['Karigar', p.karigar],
+                  ['Metal', p.metal],
+                  ['Pending fine weight', grams(p.fine)],
+                  ['Date recorded', date(p.created_at)],
                 ]}
               />
               {p.status === 'Open' && (
