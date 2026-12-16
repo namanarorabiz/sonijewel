@@ -142,6 +142,16 @@ export default function EntryForm({
     ...entry.fields,
   }
   const [fields, setFields] = useState<Record<string, string>>(initial)
+  
+  const jewelleryTypes = [...new Set([
+    ...FIELD_CATEGORIES,
+    'Tops',
+    ...data.items.map(r => str(r.category)),
+  ])].filter(Boolean).sort()
+
+  const [customCategory, setCustomCategory] =
+    useState(!jewelleryTypes.includes(fields.category))
+
   const [party, setParty] = useState(entry.party || '')
   const [localParties, setLocalParties] = useState<Row[]>([])
   const [createCustomer, setCreateCustomer] = useState(false)
@@ -1292,26 +1302,39 @@ export default function EntryForm({
         {spec[kind]?.map(({ key, label, type, options, required }) => (
           <Field key={key} label={label}>
             
+            
             {key === 'category' ? (
               <>
-                <input
-                  list="jewellery-types"
-                  value={fields[key] || ''}
-                  maxLength={80}
-                  required
-                  placeholder="Select or enter new jewellery type"
-                  onChange={(e) => set(key, e.target.value)}
-                />
-                <datalist id="jewellery-types">
-                  {[...new Set([
-                    ...FIELD_CATEGORIES,
-                    'Tops',
-                    ...data.items.map((r) => str(r.category))
-                  ])].filter(Boolean).sort().map((v) => (
-                    <option key={v} value={v} />
+                <Select
+                  value={customCategory ? '' : fields.category}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setCustomCategory(value === '')
+                    set('category', value)
+                  }}
+                >
+                  {jewelleryTypes.map((v) => (
+                    <option key={v} value={v}>{v}</option>
                   ))}
-                </datalist>
+                  <option value="">
+                    + Add new jewellery type
+                  </option>
+                </Select>
+
+                {customCategory && (
+                  <input
+                    value={fields.category || ''}
+                    maxLength={80}
+                    required
+                    placeholder="Enter new jewellery type"
+                    onChange={(e) =>
+                      set('category', e.target.value)
+                    }
+                    style={{ marginTop: 8 }}
+                  />
+                )}
               </>
+
             ) : options ? (
 
               <Select
